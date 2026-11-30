@@ -1,5 +1,21 @@
 import type L from "leaflet";
-export type Request = {
+export type DeliveryStage = "accepted" | "heading_to_pickup" | "arrived_at_pickup" | "picked_up" | "heading_to_dropoff" | "delivered";
+export type DeliveryFields = {
+  deliveryStage?: DeliveryStage;
+  deliveryVersion?: number;
+  deliveryMilestones?: Partial<Record<DeliveryStage, string>>;
+  deliveryUndoUntil?: string | null;
+  deliveryCorrection?: { state: "pending" | "approved" | "declined"; reason: string } | null;
+  deliveryPreview?: { area: string; minMeters: number; maxMeters: number } | null;
+  pickupRadiusMeters?: number;
+};
+
+export function deliveryFields(quest: DeliveryFields): DeliveryFields {
+  const { deliveryStage, deliveryVersion, deliveryMilestones, deliveryUndoUntil, deliveryCorrection, deliveryPreview, pickupRadiusMeters } = quest;
+  return { deliveryStage, deliveryVersion, deliveryMilestones, deliveryUndoUntil, deliveryCorrection, deliveryPreview, pickupRadiusMeters };
+}
+
+export type Request = DeliveryFields & {
   id: string | number;
   category: string;
   title: string;
@@ -31,6 +47,7 @@ export type Request = {
   questStage?: number;
   helper?: string | null;
   helperLocation?: { lat: number; lng: number; updatedAt: string } | null;
+  locationSharingEnabled?: boolean;
   requester?: string | null;
   paymentMethod?: string | null;
   acceptedAt?: string | null;

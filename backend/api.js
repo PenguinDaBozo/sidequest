@@ -1,5 +1,6 @@
 import express from "express";
 import DBController from "./db-connect.js";
+import { ObjectId } from "mongodb";
 import passport from "passport";
 import {Strategy as LocalStrategy} from "passport-local";
 import session from "express-session";
@@ -13,7 +14,12 @@ import auth from "./auth.js";
 import inputValidation from "./validation.js";
 import { MAX_MESSAGE_IMAGES, receiveImage, sanitizeImage } from "./image-upload.js";
 import moderationPolicy from "./moderation-policy.js";
+import { resolveModerationMode, isLocalMongoUri } from "./moderation-mode.js";
+import discovery from "./user-discovery.js";
+import deliveryPolicy from "./delivery-policy.js";
 dotenv.config();
+
+const moderationMode = resolveModerationMode(process.env);
 
 const sessionSecret = process.env.SESSION_SECRET || process.env.SECRET;
 if (typeof sessionSecret !== "string" || sessionSecret.length < 32) {
@@ -64,6 +70,13 @@ app.use((_req, res, next) => {
 
 app.use(express.json({ limit: "256kb" }));
 const writeRateLimits = new Map();
+function queueNotification(label, recipient, notification, dedupeKey) {
+    if (!recipient) return;
+    void Promise.resolve().then(() => dedupeKey
+        ? db.addNotificationOnce(recipient, notification, dedupeKey)
+        : db.addNotification(recipient, notification))
+        .catch(error => console.error(`${label}:`, error.name));
+}
 function rateLimited(req, res, bucket, maxHits, windowMs = 60000) {
     const now = Date.now();
     const key = `${bucket}:${req.ip || req.socket.remoteAddress || "unknown"}`;
@@ -109,6 +122,17 @@ app.use(session({
 app.use(passport.initialize());
 app.use(passport.session());
 app.use("/api", attachAuthenticatedUser);
+const activityWriteTimes = new Map();
+app.use("/api", (req, _res, next) => {
+    const userId = req.auth?.userId;
+    const now = Date.now();
+    if (userId && now - (activityWriteTimes.get(userId) ?? 0) > 10 * 60 * 1000) {
+        activityWriteTimes.set(userId, now);
+        if (activityWriteTimes.size > 10000) for (const [id, timestamp] of activityWriteTimes) if (now - timestamp > 24 * 60 * 60 * 1000) activityWriteTimes.delete(id);
+        void db.users.updateOne({ _id: new ObjectId(userId) }, { $set: { lastActiveAt: new Date(now) } }).catch(error => console.error("Could not update user activity:", error.name));
+    }
+    next();
+});
 app.use("/api", (req, res, next) => {
     const publicRoute = (req.method === "GET" && ["/auth-status", "/admin/status"].includes(req.path))
         || (req.method === "POST" && ["/login", "/signup"].includes(req.path))
@@ -172,6 +196,27 @@ function requireAdmin(req, res) {
         return false;
     }
     return true;
+}
+
+function screenQuestForCurrentMode(details) {
+    if (moderationMode === "auto_approve") {
+        return { action: "allow", policyVersion: moderationPolicy.MODERATION_POLICY_VERSION, categories: [], signals: [], source: "development_auto_approve" };
+    }
+    const screening = moderationMode === "basic"
+        ? moderationPolicy.screenBasicQuest(details)
+        : moderationPolicy.screenQuest(details);
+    return { ...screening, source: moderationMode === "basic" ? "basic_policy" : "full_policy" };
+}
+
+function moderationHistoryEntry(screening) {
+    return {
+        action: screening.action === "allow" ? "approved" : "submitted_for_review",
+        source: screening.source,
+        policyVersion: screening.policyVersion,
+        categories: screening.categories,
+        signals: screening.signals.map(({ id, category, confidence }) => ({ id, category, confidence })),
+        at: new Date(),
+    };
 }
 
 function validCredentials(kerb, password) {
@@ -248,7 +293,7 @@ function summarizeQuestTitle(description) {
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
         if (rateLimited(req, res, "image-upload", 12, 10 * 60 * 1000)) return;
         const purpose = req.query.purpose;
-        if (!["quest", "completion", "message"].includes(purpose)) return res.status(400).json({ msg: "Choose a valid image purpose." });
+        if (!["quest", "completion", "message", "profile"].includes(purpose)) return res.status(400).json({ msg: "Choose a valid image purpose." });
         receiveImage(req, res, async () => {
             try {
                 if (!req.file) return res.status(400).json({ msg: "Choose an image to upload." });
@@ -362,10 +407,12 @@ function summarizeQuestTitle(description) {
             idempotencyKey,
             payloadFingerprint: createHash("sha256").update(JSON.stringify({ cleanDescription, category, rewardCents, paymentMethod, startMs, endMs, pickupLocation, dropoffLocation, imageId })).digest("hex"),
         };
-        const screening = moderationPolicy.screenQuest({ title: payload.title, description: payload.description, category, pickup: payload.pickup, dropoff: payload.dropoff, hasImage: Boolean(imageId) });
+        const screening = screenQuestForCurrentMode({ title: payload.title, description: payload.description, category, pickup: payload.pickup, dropoff: payload.dropoff, hasImage: Boolean(imageId) });
         if (screening.action === "reject") return res.status(422).json({ msg: "This quest request conflicts with SideQuest’s safety policy. Edit the request to remove the prohibited activity.", categories: screening.categories });
         payload.moderationStatus = screening.action === "review" ? "pending_review" : "approved";
         payload.moderationPolicyVersion = screening.policyVersion;
+        payload.moderationSource = screening.source;
+        payload.moderationHistoryEntry = moderationHistoryEntry(screening);
         payload.moderationCategories = screening.categories;
         payload.moderationSignals = screening.signals.map(({ id, category: signalCategory, confidence }) => ({ id, category: signalCategory, confidence }));
         let request;
@@ -396,13 +443,14 @@ function summarizeQuestTitle(description) {
             const cleanDescription = sanitizeText(description, 150);
             const currentQuest = await db.getRequestById(req.params.id);
             if (!currentQuest || !isQuestParticipant(currentQuest, req.auth)) return res.status(404).json({ msg: "Quest not found." });
-            const screening = moderationPolicy.screenQuest({ title: summarizeQuestTitle(cleanDescription), description: cleanDescription, category, pickup: currentQuest.pickup, dropoff: currentQuest.dropoff, hasImage: false });
+            const screening = screenQuestForCurrentMode({ title: summarizeQuestTitle(cleanDescription), description: cleanDescription, category, pickup: currentQuest.pickup, dropoff: currentQuest.dropoff, hasImage: Boolean(currentQuest.imageId) });
             if (screening.action === "reject") return res.status(422).json({ msg: "This quest request conflicts with SideQuest’s safety policy. Edit the request to remove the prohibited activity.", categories: screening.categories });
             const request = await db.updateOpenRequest(req.params.id, req.auth, {
                 description: cleanDescription, title: summarizeQuestTitle(cleanDescription), category,
                 rewardCents, pay, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), expiresAt: new Date(endMs),
                 moderationStatus: screening.action === "review" ? "pending_review" : "approved",
-                moderationPolicyVersion: screening.policyVersion, moderationCategories: screening.categories,
+                moderationPolicyVersion: screening.policyVersion, moderationSource: screening.source,
+                moderationHistoryEntry: moderationHistoryEntry(screening), moderationCategories: screening.categories,
                 moderationSignals: screening.signals.map(({ id, category: signalCategory, confidence }) => ({ id, category: signalCategory, confidence })),
             });
             if (!request) return res.status(409).json({ msg: "This quest can no longer be edited, or its 24-hour extension window has ended." });
@@ -539,6 +587,51 @@ function summarizeQuestTitle(description) {
         } catch (error) { next(error); }
     });
 
+    async function getDirections(req, res, next) {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        if (rateLimited(req, res, "quest-directions", 10)) return;
+        if (!schemas.objectId(req.params.id)) return res.status(400).json({ msg: "Invalid quest ID." });
+        const mode = req.query.mode;
+        if (!['foot', 'cycling', 'driving'].includes(mode)) return res.status(400).json({ msg: "Choose a supported directions mode." });
+        try {
+            const origin = req.method === "POST" ? req.body?.origin : null;
+            if (req.method === "POST" && (!schemas.latitude(origin?.lat) || !schemas.longitude(origin?.lng))) return res.status(400).json({ msg: "Provide a valid route origin." });
+            const context = await db.getQuestDirectionsContext(req.params.id, req.auth, origin, req.query.deliveryVersion);
+            if (!context) return res.status(404).json({ msg: "Directions require an active quest and a current deliverer location." });
+            const toRadians = degrees => degrees * Math.PI / 180;
+            const latitudeDelta = toRadians(context.destination[0] - context.origin[0]);
+            const longitudeDelta = toRadians(context.destination[1] - context.origin[1]);
+            const latitude1 = toRadians(context.origin[0]);
+            const latitude2 = toRadians(context.destination[0]);
+            const haversineA = Math.sin(latitudeDelta / 2) ** 2 + Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(longitudeDelta / 2) ** 2;
+            const distanceKm = 2 * 6371.0088 * Math.asin(Math.sqrt(Math.min(1, haversineA)));
+            const localAreaLimitKm = Number(process.env.ROUTE_LOCAL_DELIVERY_MAX_KM ?? 5);
+            if (!Number.isFinite(distanceKm) || !Number.isFinite(localAreaLimitKm) || localAreaLimitKm <= 0) return res.status(503).json({ msg: "Directions are temporarily unavailable." });
+            if (distanceKm > localAreaLimitKm + 0.1) return res.status(422).json({ data: { code: "OutsideLocalArea" } });
+            const router = mode === "foot" ? "routed-foot" : mode === "cycling" ? "routed-bike" : "routed-car";
+            const coordinates = `${context.origin[1]},${context.origin[0]};${context.destination[1]},${context.destination[0]}`;
+            const endpoint = `https://routing.openstreetmap.de/${router}/route/v1/driving/${coordinates}?overview=simplified&geometries=geojson&steps=false`;
+            const providerResponse = await fetch(endpoint, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8_000) });
+            const providerData = await providerResponse.json().catch(() => null);
+            if (providerData?.code === "NoRoute" || providerData?.code === "NoSegment" || (providerResponse.ok && !providerData?.routes?.[0]?.geometry?.coordinates?.length)) {
+                return res.json({ data: { code: "NoRoute" } });
+            }
+            if (!providerResponse.ok) return res.status(502).json({ msg: "Directions are temporarily unavailable." });
+            const route = providerData?.routes?.[0];
+            const coordinatesOut = route?.geometry?.coordinates;
+            if (!Array.isArray(coordinatesOut) || coordinatesOut.length < 2 || coordinatesOut.length > 5000) return res.status(502).json({ msg: "Directions are temporarily unavailable." });
+            const points = coordinatesOut.map(([lng, lat]) => [lat, lng]);
+            if (points.some(([lat, lng]) => !Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180)) return res.status(502).json({ msg: "Directions are temporarily unavailable." });
+            if (!Number.isFinite(route.duration) || route.duration < 0 || !Number.isFinite(route.distance) || route.distance < 0) return res.status(502).json({ msg: "Directions are temporarily unavailable." });
+            return res.json({ data: { code: "Ok", points, duration: route.duration, distance: route.distance } });
+        } catch (error) {
+            if (error?.name === "TimeoutError" || error?.name === "AbortError") return res.status(504).json({ msg: "Directions are temporarily unavailable." });
+            return next(error);
+        }
+    }
+    app.get("/api/requests/:id/directions", getDirections);
+    app.post("/api/requests/:id/directions", getDirections);
+
      app.get("/api/profile", async (req, res) => {
         if (!req.isAuthenticated()) {
             return res.status(401).json({
@@ -566,9 +659,25 @@ function summarizeQuestTitle(description) {
                 db.getLeaderboard(null),
             ]);
             if (!profile) return res.status(404).json({ msg: "Profile not found." });
-            const { kerb, name, createdAt, identityVerificationStatus, postedQuests, completedQuests, confirmedPayments, paymentConfirmationRate, totalConfirmedEarningsCents, rating, reviewCount, ratingAsRequester, reviewsAsRequester, ratingAsAcceptor, reviewsAsAcceptor, frequentTags, reviews, preferredPaymentMethod, paymentInstructions, moderationStatus, strikes } = profile;
-            res.json({ kerb, name, createdAt, rank: leaderboard.findIndex(user => user.kerb === kerb) + 1, identityVerificationStatus, postedQuests, completedQuests, confirmedPayments, paymentConfirmationRate, totalConfirmedEarningsCents, rating, reviewCount, ratingAsRequester, reviewsAsRequester, ratingAsAcceptor, reviewsAsAcceptor, frequentTags, ...(req.params.kerb === req.user.kerb ? { preferredPaymentMethod, paymentInstructions, moderationStatus, strikes, reviews } : { reviews: await db.publicReviews(profile.userId) }) });
+        const { kerb, name, bio, pfp, createdAt, identityVerificationStatus, postedQuests, completedQuests, confirmedPayments, paymentConfirmationRate, totalConfirmedEarningsCents, rating, reviewCount, ratingAsRequester, reviewsAsRequester, ratingAsAcceptor, reviewsAsAcceptor, frequentTags, reviews, preferredPaymentMethod, paymentInstructions, moderationStatus, strikes } = profile;
+            res.json({ kerb, name, bio, pfp, createdAt, rank: leaderboard.findIndex(user => user.kerb === kerb) + 1, identityVerificationStatus, postedQuests, completedQuests, confirmedPayments, paymentConfirmationRate, totalConfirmedEarningsCents, rating, reviewCount, ratingAsRequester, reviewsAsRequester, ratingAsAcceptor, reviewsAsAcceptor, frequentTags, ...(req.params.kerb === req.user.kerb ? { preferredPaymentMethod, paymentInstructions, moderationStatus, strikes, reviews } : { reviews: await db.publicReviews(profile.userId) }) });
         } catch (error) { next(error); }
+    });
+
+    app.patch("/api/profile", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        const name = sanitizeText(req.body?.name, 80);
+        const bio = sanitizeText(req.body?.bio, 300);
+        const profileImageId = req.body?.profileImageId;
+        if (!name || typeof req.body?.bio !== "string" || req.body.bio.length > 300
+            || !(profileImageId === null || schemas.objectId(profileImageId))) {
+            return res.status(400).json({ msg: "Enter a name, keep your bio under 300 characters, and choose a valid profile photo." });
+        }
+        try {
+            const updated = await db.updateUserProfile(req.auth, { name, bio, profileImageId });
+            if (!updated) return res.status(400).json({ msg: "That profile photo is invalid or your account could not be found." });
+            return res.json({ result: "success" });
+        } catch (error) { return next(error); }
     });
 
     app.get("/api/recommendations", async (req, res, next) => {
@@ -600,6 +709,25 @@ function summarizeQuestTitle(description) {
         if (!requireAdmin(req, res)) return;
         try { res.json(await db.adminQueue()); }
         catch (error) { next(error); }
+    });
+
+    app.get("/api/admin/dev/pending-test-quests", async (req, res, next) => {
+        if (!requireAdmin(req, res)) return;
+        if (production || !isLocalMongoUri(process.env.MONGODB_URI)) return res.status(404).json({ msg: "Development moderation tools are unavailable." });
+        try { return res.json({ quests: await db.developmentPendingTestQuests() }); }
+        catch (error) { return next(error); }
+    });
+
+    app.post("/api/admin/dev/pending-test-quests/approve", async (req, res, next) => {
+        if (rateLimited(req, res, "admin-dev-approve-test-quests", 5)) return;
+        if (!requireAdmin(req, res)) return;
+        if (production || !isLocalMongoUri(process.env.MONGODB_URI)) return res.status(404).json({ msg: "Development moderation tools are unavailable." });
+        const ids = req.body?.questIds;
+        if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || ids.some(id => !schemas.objectId(id))) {
+            return res.status(400).json({ msg: "Choose between 1 and 50 valid pending quest IDs." });
+        }
+        try { return res.json({ result: "success", ...(await db.approveDevelopmentTestQuests(ids, req.auth)) }); }
+        catch (error) { return next(error); }
     });
 
     app.post("/api/admin/quest-moderation/:id/resolve", async (req, res, next) => {
@@ -687,10 +815,61 @@ function summarizeQuestTitle(description) {
     app.get("/api/users/search", async (req, res, next) => {
         if (rateLimited(req, res, "user-search", 60)) return;
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first" });
-        const query = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 80) : "";
-        if (query.length < 2) return res.status(400).json({ msg: "Enter at least two characters." });
+        const query = discovery.normalizeSearchQuery(req.query.q);
+        if (typeof req.query.q !== "string" || req.query.q.length > 80 || query.length < 2) return res.status(400).json({ msg: "Enter between two and 80 characters." });
+        const page = req.query.page === undefined ? 1 : Number(req.query.page);
+        if (!Number.isInteger(page) || page < 1 || page > 20) return res.status(400).json({ msg: "Invalid result page." });
         try {
-            res.json({ data: await db.searchUsers(query, req.auth) });
+            res.json({ data: await db.searchUsers(query, req.auth, { page, limit: 10 }) });
+        } catch (error) { next(error); }
+    });
+
+    app.get("/api/users/recent", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        try { res.json({ data: await db.getRecentUserSearches(req.auth) }); }
+        catch (error) { next(error); }
+    });
+
+    app.post("/api/users/recent", async (req, res, next) => {
+        if (rateLimited(req, res, "user-recent-select", 60)) return;
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        const kerb = typeof req.body?.kerb === "string" ? req.body.kerb : "";
+        if (!/^[a-zA-Z0-9_-]{1,64}$/.test(kerb)) return res.status(400).json({ msg: "Choose a valid user." });
+        try {
+            if (!await db.saveRecentUserSearch(req.auth, kerb)) return res.status(404).json({ msg: "That profile is not available." });
+            return res.json({ result: "success" });
+        } catch (error) { next(error); }
+    });
+
+    app.delete("/api/users/recent", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        try { await db.clearRecentUserSearches(req.auth); res.json({ result: "success" }); }
+        catch (error) { next(error); }
+    });
+
+    app.delete("/api/users/recent/:kerb", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        if (!/^[a-zA-Z0-9_-]{1,64}$/.test(req.params.kerb)) return res.status(400).json({ msg: "Invalid username." });
+        try { await db.removeRecentUserSearch(req.auth, req.params.kerb); res.json({ result: "success" }); }
+        catch (error) { next(error); }
+    });
+
+    app.get("/api/profile/discovery", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        try { res.json({ data: await db.getDiscoveryPreferences(req.auth) }); }
+        catch (error) { next(error); }
+    });
+
+    app.patch("/api/profile/discovery", async (req, res, next) => {
+        if (rateLimited(req, res, "discovery-preferences", 20)) return;
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        const { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled } = req.body ?? {};
+        if (!Array.isArray(interests) || interests.length > 10 || interests.some(value => !discovery.INTERESTS.includes(value))
+            || !(campusRegion === null || discovery.CAMPUS_REGIONS.includes(campusRegion))
+            || typeof personalizedRecommendationsEnabled !== "boolean" || typeof publicDiscoveryEnabled !== "boolean") return res.status(400).json({ msg: "Review your discovery settings and try again." });
+        try {
+            if (!await db.updateDiscoveryPreferences(req.auth, { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled })) return res.status(404).json({ msg: "Your account could not be found." });
+            return res.json({ result: "success" });
         } catch (error) { next(error); }
     });
 
@@ -734,7 +913,8 @@ function summarizeQuestTitle(description) {
             const request = await db.getRequestById(req.params.id);
             if (!request?.helper || !isQuestParticipant(request, req.auth)) return res.status(403).json({ msg: "Chat is available after a quest has been accepted, to the requester and assigned completer." });
             if (await db.isBlockedEitherWay({ userId: request.requesterId ? String(request.requesterId) : "", kerb: request.requester }, { userId: request.helperId ? String(request.helperId) : "", kerb: request.helper })) return res.status(403).json({ msg: "Messaging is unavailable between these users." });
-            const messages = await db.getQuestMessages(req.params.id, typeof req.query.since === "string" ? req.query.since : null);
+            const messages = await db.getQuestMessages(req.params.id, typeof req.query.since === "string" ? req.query.since : null,
+                deliveryPolicy.isDelivery(request) ? request.acceptedAt : null);
             res.json({ data: messages.map(message => ({ sender: message.sender, text: message.text, images: (message.imageIds ?? []).map(imageId => `/api/images/${imageId}`), createdAt: message.createdAt, own: message.senderId ? String(message.senderId) === req.auth.userId : message.sender === req.user.kerb })) });
         } catch (error) { next(error); }
     });
@@ -753,8 +933,9 @@ function summarizeQuestTitle(description) {
             if (!request?.helper || !isQuestParticipant(request, req.auth)) return res.status(403).json({ msg: "Chat is available after a quest has been accepted, to the requester and assigned completer." });
             if (await db.isBlockedEitherWay({ userId: request.requesterId ? String(request.requesterId) : "", kerb: request.requester }, { userId: request.helperId ? String(request.helperId) : "", kerb: request.helper })) return res.status(403).json({ msg: "Messaging is unavailable between these users." });
             const message = await db.addQuestMessage(req.params.id, req.auth, text, imageIds);
+            if (!message) return res.status(409).json({ msg: "This quest conversation is no longer available." });
             const recipient = request.requester === req.user.kerb ? request.helper : request.requester;
-            if (recipient) await db.addNotification(recipient, {
+            queueNotification("Could not save message notification", recipient, {
                 type: "message", title: `Message from ${req.user.name || req.user.kerb}`, message: (text || "Sent a photo.").slice(0, 180), requestId: req.params.id,
             });
             res.status(201).json({ data: { sender: message.sender, text: message.text, images: (message.imageIds ?? []).map(imageId => `/api/images/${imageId}`), createdAt: message.createdAt, own: true } });
@@ -805,7 +986,7 @@ function summarizeQuestTitle(description) {
                 });
             }
 
-            if (oldRequest?.helper) await db.addNotification(oldRequest.helper, {
+            queueNotification("Could not save quest removal notification", oldRequest?.helper, {
                 type: "quest_removed", title: "Quest removed", message: "The quest you accepted was removed by its poster.", requestId: id,
             });
 
@@ -815,7 +996,7 @@ function summarizeQuestTitle(description) {
         }
     });
 
-    app.post("/api/connect-request", async (req, res) => {
+    app.post("/api/connect-request", async (req, res, next) => {
         if (rateLimited(req, res, "accept-quest", 20)) return;
         if (!req.isAuthenticated()) {
             res.status(401).json({
@@ -831,19 +1012,32 @@ function summarizeQuestTitle(description) {
             const request = await db.getRequestById(_id);
             const connected = await db.connectRequest(_id, req.auth);
             if (!connected) return res.status(409).json({ result: "fail", msg: "This quest is unavailable, expired, or blocked between these users." });
-            if (request?.requester) await db.addNotification(request.requester, {
+            if (!deliveryPolicy.isDelivery(connected)) queueNotification("Could not save quest acceptance notification", request?.requester, {
                 type: "accepted", title: "Quest accepted", message: `${req.user.name || req.user.kerb} accepted “${request.description}”.`, requestId: _id,
             });
             res.status(200).json({
-                result: "success", msg: "Quest accepted"
+                result: "success", msg: "Quest accepted", data: { acceptedAt: connected.acceptedAt }
             })
-        } catch (e) {
-            res.status(400).json({
-                result: "fail",
-                msg: "Bad request"
-            })
+        } catch (error) {
+            next(error);
         }
     })
+    app.post("/api/requests/:id/delivery", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        if (rateLimited(req, res, "delivery-progress", 30)) return;
+        const { action, version, operationId } = req.body ?? {};
+        if (!schemas.objectId(req.params.id) || !Number.isSafeInteger(version) || version < 0
+            || typeof operationId !== "string" || !/^[a-zA-Z0-9-]{16,64}$/.test(operationId)
+            || !["advance", "back", "undo", "request_correction", "approve_correction", "decline_correction"].includes(action)) {
+            return res.status(400).json({ msg: "Invalid delivery update." });
+        }
+        try {
+            const result = await db.updateDelivery(req.params.id, req.auth, { ...req.body, reason: sanitizeText(req.body.reason, 500) });
+            if (result.error) return res.status(result.error).json({ msg: result.message ?? (result.error === 403 ? "Delivery updates are available to assigned participants." : "This delivery action is no longer available. Check the current status."), proximityWarning: result.proximityWarning });
+            return res.json({ data: result.quest });
+        } catch (error) { return next(error); }
+    });
+
     app.post("/api/requests/:id/progress", async (req, res, next) => {
         if (rateLimited(req, res, "quest-progress", 30)) return;
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first" });
@@ -853,7 +1047,7 @@ function summarizeQuestTitle(description) {
         try {
             const request = await db.updateQuestStage(req.params.id, req.auth, stage);
             if (!request) return res.status(409).json({ msg: "Could not update this quest stage." });
-            if (request.requester) await db.addNotification(request.requester, {
+            queueNotification("Could not save quest progress notification", request.requester, {
                 type: stage, title: stage === "started" ? "Quest in progress" : "Pickup complete",
                 message: stage === "started" ? `${req.user.name || req.user.kerb} started “${request.description}”.` : `Pickup is complete for “${request.description}”. It is ready for delivery.`, requestId: req.params.id,
             });
@@ -874,6 +1068,18 @@ function summarizeQuestTitle(description) {
         } catch (error) { next(error); }
     });
 
+    app.post("/api/requests/:id/location-sharing", async (req, res, next) => {
+        if (rateLimited(req, res, "quest-location-sharing", 20)) return;
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        if (!schemas.objectId(req.params.id)) return res.status(400).json({ msg: "Invalid quest ID." });
+        if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ msg: "Choose whether to share your current location." });
+        try {
+            const quest = await db.updateQuestLocationSharing(req.params.id, req.auth, req.body.enabled);
+            if (!quest) return res.status(409).json({ msg: "Location sharing is available only to the assigned acceptor during an active quest." });
+            return res.json({ result: "success", enabled: quest.locationSharingEnabled === true });
+        } catch (error) { return next(error); }
+    });
+
     app.post("/api/requests/:id/cancel", async (req, res, next) => {
         if (rateLimited(req, res, "quest-cancel", 15)) return;
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first" });
@@ -881,13 +1087,13 @@ function summarizeQuestTitle(description) {
         const reason = sanitizeText(req.body?.reason, 500) || "No reason provided";
         try {
             const request = await db.cancelQuest(req.params.id, req.auth, reason);
-            if (!request) return res.status(409).json({ msg: "This quest can no longer be cancelled." });
+            if (!request) return res.status(409).json({ msg: "This quest can no longer be cancelled. If pickup has occurred, report a problem and coordinate with the other participant." });
             const cancellation = request.lastCancellation;
             const isHelperCancellation = cancellation?.role === "acceptor";
             const recipient = isHelperCancellation
                 ? { userId: request.requesterId ? String(request.requesterId) : "", kerb: request.requester }
                 : { userId: request.helperId ? String(request.helperId) : "", kerb: request.helper ?? "" };
-            if (recipient.kerb || recipient.userId) await db.addNotificationOnce(recipient, {
+            if (!deliveryPolicy.isDelivery(request)) queueNotification("Could not save quest cancellation notification", recipient, {
                 type: isHelperCancellation && request.status === "open" ? "quest_reopened" : isHelperCancellation && request.status === "expired" ? "expired" : "cancelled",
                 title: isHelperCancellation && request.status === "open" ? "Quest available again" : isHelperCancellation && request.status === "expired" ? "Quest expired" : "Quest cancelled",
                 message: isHelperCancellation
@@ -915,7 +1121,7 @@ function summarizeQuestTitle(description) {
         try {
             const quest = await db.submitRequesterCompletion(req.params.id, req.auth, evidence, imageId);
             if (!quest) return res.status(409).json({ msg: "Only the requester can mark an in-progress quest complete." });
-            await db.addNotification(quest.helper, { type: "awaiting_payment", title: "Quest marked complete", message: `The requester marked “${quest.title ?? quest.description}” complete. Arrange the external reward payment.`, requestId: req.params.id });
+            queueNotification("Could not save completion notification", quest.helper, { type: "awaiting_payment", title: "Quest marked complete", message: `The requester marked “${quest.title ?? quest.description}” complete. Arrange the external reward payment.`, requestId: req.params.id });
             res.json({ result: "success", status: quest.status });
         } catch (error) { next(error); }
     });
@@ -927,7 +1133,7 @@ function summarizeQuestTitle(description) {
         try {
             const quest = await db.approveCompletion(req.params.id, req.auth);
             if (!quest) return res.status(409).json({ msg: "Only the requester can approve a submitted completion." });
-            await db.addNotification(quest.helper, { type: "awaiting_payment", title: "Completion approved", message: `The requester approved “${quest.title ?? quest.description}”. Arrange the external reward payment.`, requestId: req.params.id });
+            queueNotification("Could not save completion approval notification", quest.helper, { type: "awaiting_payment", title: "Completion approved", message: `The requester approved “${quest.title ?? quest.description}”. Arrange the external reward payment.`, requestId: req.params.id });
             res.json({ result: "success", status: quest.status });
         } catch (error) { next(error); }
     });
@@ -939,7 +1145,7 @@ function summarizeQuestTitle(description) {
         try {
             const quest = await db.markPaymentSent(req.params.id, req.auth);
             if (!quest) return res.status(409).json({ msg: "Only the requester can mark payment sent after approving completion." });
-            await db.addNotification(quest.helper, { type: "payment_sent", title: "Requester says payment was sent", message: `The requester marked the reward as sent for “${quest.title ?? quest.description}”. Confirm only after you receive it.`, requestId: req.params.id });
+            queueNotification("Could not save payment notification", quest.helper, { type: "payment_sent", title: "Requester says payment was sent", message: `The requester marked the reward as sent for “${quest.title ?? quest.description}”. Confirm only after you receive it.`, requestId: req.params.id });
             res.json({ result: "success", status: quest.status, verified: false });
         } catch (error) { next(error); }
     });
@@ -951,10 +1157,8 @@ function summarizeQuestTitle(description) {
         try {
             const quest = await db.confirmPaymentReceived(req.params.id, req.auth);
             if (!quest) return res.status(409).json({ msg: "Only the assigned completer can confirm receipt after payment was marked sent." });
-            void Promise.all([
-                db.addNotificationOnce(quest.requesterId ? { kerb: quest.requester, userId: String(quest.requesterId) } : quest.requester, { type: "completed", title: "Payment receipt confirmed", message: `The completer confirmed receiving the external reward for “${quest.title ?? quest.description}”. You can now leave a review.`, requestId: req.params.id }, `review-eligible:${req.params.id}:${String(quest.requesterId ?? quest.requester)}`),
-                db.addNotificationOnce(quest.helperId ? { kerb: quest.helper, userId: String(quest.helperId) } : quest.helper, { type: "review_eligible", title: "Share your quest experience", message: `Your quest “${quest.title ?? quest.description}” is complete. You can leave a review.`, requestId: req.params.id }, `review-eligible:${req.params.id}:${String(quest.helperId ?? quest.helper)}`),
-            ]).catch(error => console.error("Could not queue review eligibility notifications:", error.name));
+            queueNotification("Could not save review eligibility notification", quest.requesterId ? { kerb: quest.requester, userId: String(quest.requesterId) } : quest.requester, { type: "completed", title: "Payment receipt confirmed", message: `The completer confirmed receiving the external reward for “${quest.title ?? quest.description}”. You can now leave a review.`, requestId: req.params.id }, `review-eligible:${req.params.id}:${String(quest.requesterId ?? quest.requester)}`);
+            queueNotification("Could not save review eligibility notification", quest.helperId ? { kerb: quest.helper, userId: String(quest.helperId) } : quest.helper, { type: "review_eligible", title: "Share your quest experience", message: `Your quest “${quest.title ?? quest.description}” is complete. You can leave a review.`, requestId: req.params.id }, `review-eligible:${req.params.id}:${String(quest.helperId ?? quest.helper)}`);
             res.json({ result: "success", status: quest.status, selfReportedByCompleter: true });
         } catch (error) { next(error); }
     });
@@ -971,7 +1175,7 @@ function summarizeQuestTitle(description) {
             const dispute = await db.openDispute(req.params.id, req.auth, reason, description, evidence);
             if (!dispute) return res.status(409).json({ msg: "Only quest participants can dispute an active transaction." });
             const other = dispute.reporter === dispute.requester ? dispute.completer : dispute.requester;
-            await db.addNotification(other, { type: "disputed", title: "Quest disputed", message: `A participant opened a dispute for quest ${req.params.id}.`, requestId: req.params.id });
+            queueNotification("Could not save dispute notification", other, { type: "disputed", title: "Quest disputed", message: `A participant opened a dispute for quest ${req.params.id}.`, requestId: req.params.id });
             res.status(201).json({ result: "success", disputeId: String(dispute._id) });
         } catch (error) { next(error); }
     });

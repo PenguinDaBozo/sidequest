@@ -3,8 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import Icon from "../components/Icon";
 import { useAuth } from "../AuthContext";
+import type { DeliveryFields } from "../data/requests";
 
-type Quest = {
+type Quest = DeliveryFields & {
   _id: string;
   requester?: string | null;
   helper?: string | null;
@@ -53,6 +54,7 @@ export default function MyQuestsPage({ refreshKey, editQuestId, onEditOpened, on
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState("");
   const [extending, setExtending] = useState<Quest | null>(null);
+  const [cancellingId, setCancellingId] = useState("");
   const [clockNow, setClockNow] = useState(0);
 
   useEffect(() => {
@@ -100,6 +102,21 @@ export default function MyQuestsPage({ refreshKey, editQuestId, onEditOpened, on
       setQuests(current => current.filter(item => item._id !== quest._id));
       onChanged();
     } catch (reason) { setActionError(reason instanceof Error ? reason.message : "Could not reach SideQuest."); }
+  }
+
+  async function cancelAcceptedQuest(quest: Quest) {
+    if (cancellingId || !window.confirm("Cancel your participation in this quest?")) return;
+    setCancellingId(quest._id); setActionError("");
+    try {
+      const response = await apiFetch(`/api/requests/${quest._id}/cancel`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "The acceptor cancelled from My quests." }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.msg ?? "Could not cancel participation in this quest.");
+      onChanged();
+    } catch (reason) { setActionError(reason instanceof Error ? reason.message : "Could not reach SideQuest."); }
+    finally { setCancellingId(""); }
   }
 
   async function saveEdit(event: FormEvent<HTMLFormElement>) {
@@ -176,7 +193,7 @@ export default function MyQuestsPage({ refreshKey, editQuestId, onEditOpened, on
             { label: "Reward sent", at: quest.paymentSentAt },
             { label: "Payment confirmed", at: quest.paymentConfirmedAt },
           ].map(item => <li key={item.label} className="relative"><span className={`absolute -left-[1.35rem] top-1 h-3 w-3 rounded-full border-2 ${item.at ? "border-[#2081C3] bg-[#2081C3]" : "border-slate-300 bg-white"}`} /><span className={item.at ? "font-semibold" : "text-slate-400"}>{item.label}</span>{item.at && <time className="ml-2 text-xs text-slate-500">{new Date(item.at).toLocaleString()}</time>}</li>)}</ol></details>}
-          <div className="mt-4 flex flex-wrap justify-end gap-2 pt-4">{tab === "posted" && isOpen && <>{quest.moderationStatus !== "pending_review" && <button type="button" onClick={event => { event.stopPropagation(); setEditing(quest); setActionError(""); }} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold hover:bg-[#EAF3F2]">Edit quest</button>}<button type="button" onClick={event => { event.stopPropagation(); void removeQuest(quest); }} className="rounded-lg border border-red-200 px-4 py-2 text-sm font-bold text-red-700 hover:bg-red-50">Delete quest</button></>}{tab === "posted" && isOwnPost && isExpired && remainingMs > 0 && <><button type="button" onClick={event => { event.stopPropagation(); setExtending(quest); setActionError(""); }} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold hover:bg-[#EAF3F2]">Extend deadline</button><button type="button" onClick={event => { event.stopPropagation(); setEditing(quest); setActionError(""); }} className="rounded-lg bg-[#08679e] px-4 py-2 text-sm font-bold text-white hover:bg-[#075785]">Repost quest</button><button type="button" onClick={event => { event.stopPropagation(); void removeQuest(quest); }} className="rounded-lg border border-red-200 px-4 py-2 text-sm font-bold text-red-700 hover:bg-red-50">Delete quest</button></>}{tab === "accepted" && <button type="button" onClick={event => { event.stopPropagation(); onViewQuest(quest._id); }} className="rounded-lg bg-[#08679e] px-4 py-2 text-sm font-bold text-white">View progress</button>}{tab === "past" && <><span className="self-center text-sm text-slate-500">{isOwnPost ? "Posted by you" : "Accepted by you"}</span>{quest.status === "completed" && !quest.reviewSubmitted && <button type="button" onClick={event => { event.stopPropagation(); onViewQuest(quest._id); }} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold text-[#08679e]">Leave a review</button>}{quest.status === "completed" && quest.reviewSubmitted && <span className="self-center text-sm text-slate-500">Review submitted</span>}</>}</div>
+          <div className="mt-4 flex flex-wrap justify-end gap-2 pt-4">{tab === "posted" && isOpen && <>{quest.moderationStatus !== "pending_review" && <button type="button" onClick={event => { event.stopPropagation(); setEditing(quest); setActionError(""); }} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold hover:bg-[#EAF3F2]">Edit quest</button>}<button type="button" onClick={event => { event.stopPropagation(); void removeQuest(quest); }} className="rounded-lg border border-red-200 px-4 py-2 text-sm font-bold text-red-700 hover:bg-red-50">Delete quest</button></>}{tab === "posted" && isOwnPost && isExpired && remainingMs > 0 && <><button type="button" onClick={event => { event.stopPropagation(); setExtending(quest); setActionError(""); }} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold hover:bg-[#EAF3F2]">Extend deadline</button><button type="button" onClick={event => { event.stopPropagation(); setEditing(quest); setActionError(""); }} className="rounded-lg bg-[#08679e] px-4 py-2 text-sm font-bold text-white hover:bg-[#075785]">Repost quest</button><button type="button" onClick={event => { event.stopPropagation(); void removeQuest(quest); }} className="rounded-lg border border-red-200 px-4 py-2 text-sm font-bold text-red-700 hover:bg-red-50">Delete quest</button></>}{tab === "accepted" && <><button type="button" onClick={event => { event.stopPropagation(); onViewQuest(quest._id); }} className="rounded-lg bg-[#08679e] px-4 py-2 text-sm font-bold text-white">View progress</button>{(quest.category === "Delivery" ? quest.status === "in_progress" && ["accepted", "heading_to_pickup", "arrived_at_pickup"].includes(quest.deliveryStage ?? "") : ["in_progress", "pending_review", "awaiting_payment"].includes(quest.status ?? "open")) && <button type="button" disabled={Boolean(cancellingId)} onClick={event => { event.stopPropagation(); void cancelAcceptedQuest(quest); }} className="rounded-lg border border-red-200 px-4 py-2 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-60">{cancellingId === quest._id ? "Cancelling…" : "Cancel"}</button>}</>}{tab === "past" && <><span className="self-center text-sm text-slate-500">{isOwnPost ? "Posted by you" : "Accepted by you"}</span>{quest.status === "completed" && !quest.reviewSubmitted && <button type="button" onClick={event => { event.stopPropagation(); onViewQuest(quest._id); }} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold text-[#08679e]">Leave a review</button>}{quest.status === "completed" && quest.reviewSubmitted && <span className="self-center text-sm text-slate-500">Review submitted</span>}</>}</div>
         </article>;
       })}</div>}
     </section>

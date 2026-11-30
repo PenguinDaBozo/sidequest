@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import Icon from "../components/Icon";
 import QuestCountdown from "../components/QuestCountdown";
+import { deliveryPreviewText } from "../components/DeliveryProgress";
 import useDismissible from "../hooks/useDismissible";
 import { CAMBRIDGE_CENTER, MAP_TILE_URL, MAP_TILE_OPTIONS } from "../data/requests";
 import type { Request } from "../data/requests";
@@ -11,18 +12,16 @@ type Props = {
   requests: Request[];
   query: string;
   selectedRequestId: string | number;
-  currentKerb: string;
   setSelectedRequestId: (id: string | number) => void;
-  onAccept: () => void;
+  onViewQuest: (id: string | number) => void;
 };
 
 export default function ExploreTasks({
   requests,
   query,
   selectedRequestId,
-  currentKerb,
   setSelectedRequestId,
-  onAccept,
+  onViewQuest,
 }: Props) {
   const [requestOpen, setRequestOpen] = useState(false);
   const [mapViewVersion, setMapViewVersion] = useState(0);
@@ -76,6 +75,7 @@ export default function ExploreTasks({
 
     return () => {
       resizeObserver.disconnect();
+      map.stop();
       map.remove();
       leafletMap.current = null;
     };
@@ -267,21 +267,18 @@ export default function ExploreTasks({
             </p>
             <div className="mt-5 space-y-3 border-t border-[#BED8D4] pt-4 text-sm">
               <p><span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">Pickup</span><span className="mt-1 block font-semibold text-slate-700">{selectedRequest.pickup || selectedRequest.location || "Location not provided"}</span></p>
-              <p><span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">Drop-off</span><span className="mt-1 block font-semibold text-slate-700">{selectedRequest.dropoff || "Not specified"}</span></p>
+              <p><span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">Drop-off</span><span className="mt-1 block font-semibold text-slate-700">{selectedRequest.dropoff || (selectedRequest.category === "Delivery" ? deliveryPreviewText(selectedRequest.deliveryPreview) : "Not specified")}</span></p>
               <QuestCountdown expiresAt={selectedRequest.expiresAt ?? (selectedRequest.createdAt ? new Date(new Date(selectedRequest.createdAt).getTime() + 24 * 60 * 60 * 1000).toISOString() : null)} />
             </div>
           </div>
 
           <div className="border-t border-[#BED8D4] p-5">
-            {selectedRequest.status === "open" && selectedRequest.requester !== null && selectedRequest.requester !== currentKerb && <button
-              onClick={() => {
-                setSelectedRequestId(selectedRequest.id);
-                onAccept();
-              }}
-              className="w-full rounded-md bg-[#2081C3] py-3.5 text-sm font-bold text-white"
+            <button type="button"
+              onClick={() => onViewQuest(selectedRequest.id)}
+              className="w-full rounded-full bg-neutral-950 py-3.5 text-sm font-bold text-white hover:bg-neutral-800"
             >
-              Accept quest
-            </button>}
+              View quest details
+            </button>
           </div>
         </section>
         </div>

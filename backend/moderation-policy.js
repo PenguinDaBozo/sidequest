@@ -52,10 +52,32 @@ function screenQuest({ title = "", description = "", category = "", pickup = "",
     };
 }
 
+function screenBasicQuest(input = {}) {
+    const base = screenQuest(input);
+    const content = normalizeForScreening([input.title, input.description].join(" "));
+    const extraSignals = [];
+    const customReviewTerms = (process.env.MODERATION_BASIC_REVIEW_TERMS ?? "")
+        .split(",").map(term => normalizeForScreening(term).toLocaleLowerCase()).filter(Boolean);
+    const lowerContent = content.toLocaleLowerCase();
+    for (const term of customReviewTerms) {
+        if (lowerContent.includes(term)) extraSignals.push({ id: "configured-review-term", category: "configured_review", confidence: "medium", action: "review" });
+    }
+    const spamPatterns = [
+        { id: "repetitive-spam", pattern: /(.{2,24})\1{4,}/i },
+        { id: "link-spam", pattern: /(?:https?:\/\/|www\.)\S+.*(?:https?:\/\/|www\.)\S+.*(?:https?:\/\/|www\.)\S+/i },
+    ];
+    for (const rule of spamPatterns) {
+        if (rule.pattern.test(content)) extraSignals.push({ id: rule.id, category: "spam", confidence: "medium", action: "review" });
+    }
+    const signals = [...base.signals, ...extraSignals];
+    const action = signals.some(signal => signal.action === "reject") ? "reject" : signals.length ? "review" : "allow";
+    return { ...base, action, signals, categories: [...new Set(signals.map(signal => signal.category))] };
+}
+
 function moderationMessage(status) {
     if (status === "pending_review") return "Your quest is awaiting a SideQuest moderator review and will appear after approval.";
     if (status === "rejected") return "This quest was not approved. Edit it to address the moderator's feedback, then resubmit.";
     return "Your quest is approved and visible to other users.";
 }
 
-module.exports = { MODERATION_POLICY_VERSION, PROHIBITED_CATEGORIES, PERMITTED_ACTIVITY_GUIDANCE, screenQuest, moderationMessage, normalizeForScreening };
+module.exports = { MODERATION_POLICY_VERSION, PROHIBITED_CATEGORIES, PERMITTED_ACTIVITY_GUIDANCE, screenQuest, screenBasicQuest, moderationMessage, normalizeForScreening };

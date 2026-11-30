@@ -20,11 +20,42 @@ No payment encryption API is required because the app does not collect card or b
 
 Quest state progresses through `open`, `in_progress`, `pending_review`, `awaiting_payment`, `payment_sent`, and `completed`. Either participant can open a dispute while the transaction is active. Completion reviews are tied to the quest and can be submitted once by each participant after receipt is confirmed. Quest agreements snapshot the description, category, reward in integer cents, locations, timing, and the completer’s payment preference at acceptance. Open listings stop appearing after their deadline; unattended quests are soft-deleted 24 hours after that deadline, while accepted transaction records remain for accountability.
 
+Delivery quests use these stages within the existing quest lifecycle.
+
+```mermaid
+flowchart LR
+  A[Accepted] --> B[Heading to pickup]
+  B --> C[Arrived at pickup]
+  C -->|Confirm| D[Picked up]
+  D --> E[Heading to drop-off]
+  E -->|Confirm| F[Delivered]
+  B --> A
+  C --> B
+  E --> D
+  D -. Requester approves correction .-> C
+  F -. Requester approves correction .-> E
+  F --> G[Requester approves completion]
+  G --> H[Requester reports external payment sent]
+  H --> I[Deliverer confirms receipt]
+```
+
+- `POST /api/requests/:id/delivery` accepts an action, the current `version`, and a unique `operationId`. The deliverer can advance, return from a reversible stage, undo within 10 seconds, or request a correction. The requester can approve or decline corrections. Pending delivery corrections block completion approval. Physical milestones require explicit confirmation.
+- MongoDB stores `deliveryStage`, `deliveryVersion`, `deliveryMilestones`, `deliveryUndoUntil`, `deliveryCorrection`, and append-only `deliveryAudit` on the quest. Older accepted deliveries derive their starting stage from the existing progress and quest status fields. Delivery transitions and their notifications commit together. Forward and ordinary backward notifications are deduplicated per stage and assignment. Correction requests and decisions have separate notifications.
+- The requester can see the address they posted. Other viewers see a broad destination estimate before acceptance, and the assigned deliverer receives the precise drop-off address after confirming pickup. The estimate uses a straight-line distance band. A correction can hide the address again from later responses. Information already seen cannot be recalled.
+- `GET /api/quests/:id` supplies the current stage, timeline, and eligible shared location. `GET /api/requests/:id/directions` uses recent shared location. `POST` to the same endpoint lets an assigned deliverer route with a private origin that SideQuest does not retain. Both select the destination on the server and use the existing routing limits. `DELIVERY_PICKUP_RADIUS_METERS` defaults to 100. A sufficiently accurate location well outside that radius prompts for another confirmation. Pickup still relies on the deliverer’s statement.
+- Before pickup, cancellation by the deliverer reopens an eligible listing or expires it if the deadline has passed. Once pickup is confirmed, participants can report a problem and coordinate a return or other resolution through the quest. Confirming delivery opens requester review and stops location sharing. The external reward and review flow follows requester approval.
+
+## User discovery
+
+Search matches lowercased username prefixes and name-token prefixes, prioritizes an exact username, returns ten results per page, and allows twenty pages at most. The UI debounces search by 300 ms and aborts stale requests. Suggestions rank a bounded pool of up to 40 eligible accounts (public metrics are loaded for at most 30 candidates) with configured weights: interests 0.30, campus region 0.25, quest-category Jaccard similarity 0.20, successful completed interactions 0.15, and rating plus recent account activity 0.10. Missing signals are omitted and remaining weights are renormalized. The backend returns short evidence-based reasons, never scores. Recent searches record only profiles the user selects, expire after 30 days, and can be cleared at any time. Search and suggestion eligibility exclude self, either-side blocks, suspended/deactivated/deleted accounts, and users who disable public discovery. Users may opt out of personalized ranking separately.
+
+Discovery fields are `interests`, coarse voluntary `campusRegion`, `personalizedRecommendationsEnabled`, `publicDiscoveryEnabled`, and server-maintained `kerbSearch`, `namePrefixes`, and `lastActiveAt`. Indexes cover normalized username search, name prefixes, activity ordering, reverse-block lookup, and private recent/impression records. Default weights can be overridden with `USER_RECOMMENDATION_WEIGHTS` containing JSON keys `interests`, `campus`, `activity`, `interactions`, and `reputationActivity`; for example `{"interests":0.3,"campus":0.25,"activity":0.2,"interactions":0.15,"reputationActivity":0.1}`. Invalid configuration falls back to defaults. Cold-start users use recent activity/account age ordering and any available campus signal; an explanation is omitted unless backed by a real matching signal. Recommendation impressions are retained for 30 days and apply a modest seven-day repeat penalty to reduce showing the same users every visit.
+
 ## Moderation configuration
 
 Set `ADMIN_KERBS` to an explicit comma-separated allowlist of administrator usernames. Moderation can issue a warning, add a strike, temporarily suspend, permanently suspend, or reinstate an account. `MODERATION_STRIKES_FOR_SUSPENSION` controls the strike threshold (default `3`; `0` disables automatic strike suspension) and `MODERATION_SUSPENSION_HOURS` controls temporary suspension duration (default `72`). Administrative actions and dispute decisions are recorded in the audit collection. Reports and disputes accept text notes only; avoid uploading or sharing sensitive evidence.
 
-Quest publication also uses a versioned, low-cost moderation policy in `backend/moderation-policy.js`. Clear high-confidence prohibited requests are blocked; uncertain text and every quest with an image are held from public browsing until a moderator reviews them. Give trusted moderator accounts the `moderator` role or set `MODERATOR_KERBS` to a comma-separated allowlist; `ADMIN_KERBS` remains supported. Moderators can review text and sanitized quest images in the Admin review page. Policy version and reason codes are retained with each moderation case and decisions are written to the audit collection.
+Quest publication supports server-side `MODERATION_MODE=auto_approve|basic|full`. It defaults to local-only `auto_approve` in development and `full` in production. Auto-approval refuses production, hosted runtimes, public app URLs, or non-loopback MongoDB. Basic mode uses the existing versioned rules, adds lightweight spam checks and optional literal review phrases, and routes uncertain content and all quest images to human review. It does not provide contextual or image moderation. Full mode retains the current policy and manual review flow. All modes retain backend validation, sanitization, upload security, authorization, CSRF, rate limits, deadline/reward checks, and suspension enforcement. Give trusted moderator accounts the `moderator` role or set `MODERATOR_KERBS` to a comma-separated allowlist; `ADMIN_KERBS` remains supported. Moderators can review text and sanitized quest images in the Admin review page. Policy version, approval source, and decisions are retained with moderation history and the audit collection. A local-only administrator utility in that page can publish selected eligible pending test quests; it excludes removed, reported, or previously rejected quests.
 
 For a deployed app, set `APP_BASE_URL` or `FRONTEND_ORIGIN` to its exact HTTPS origin. The API checks request origins for writes and applies per-process IP request limits. Local Vite ports are allowed only outside production. A multi-instance production deployment should replace the in-memory limiter with a shared store.
 

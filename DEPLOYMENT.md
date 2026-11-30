@@ -43,11 +43,17 @@ Templates are in `backend/.env.example` and `frontend/.env.example`. Local or ho
 | `SESSION_SECRET` | Express host only | Random secret of at least 32 characters. `SECRET` remains accepted for existing local setups. |
 | `APP_BASE_URL` | Express host | Exact HTTPS Cloudflare Pages production origin, for write-origin checks. |
 | `BACKGROUND_JOB_SECRET` | Express host only | Random bearer secret used only by the scheduled job endpoint. |
+| `MODERATION_MODE` | Express host only | `auto_approve`, `basic`, or `full`; defaults to local-only auto approval in development and `full` in production. Auto approval fails startup unless the app URLs and MongoDB are loopback/local. |
+| `MODERATION_BASIC_REVIEW_TERMS` | Express host only | Optional comma-separated literal phrases that send Basic-mode quests to human review; does not auto-reject. |
 | `SIDEQUEST_BACKEND_URL` | GitHub Actions repository variable | Render API origin, e.g. `https://<service>.onrender.com` (no `/api`). |
 | `SIDEQUEST_BACKGROUND_JOB_SECRET` | GitHub Actions repository secret | Must exactly match `BACKGROUND_JOB_SECRET`. |
 | `BACKEND_ORIGIN` | Cloudflare Pages environment variable | HTTPS Render origin used by the `/api/*` proxy. |
 | `VITE_API_BASE_URL` | Frontend build-time only | Leave empty with the Pages proxy. It is public if set and must never contain credentials. |
 | `VITE_API_PROXY_TARGET` | Local Vite only | Optional local Express proxy target; defaults to `http://127.0.0.1:3000`. |
+| `VITE_AUTO_ROUTE_MAX_KM` | Frontend build-time only | Automatically calculate walking directions up to this distance (default `2`). |
+| `VITE_LOCAL_DELIVERY_MAX_KM` | Frontend build-time only | Require an explicit directions request through this distance; beyond it, show the outside-area state (default `5`). |
+| `VITE_ROUTE_DISTANCE_BUFFER_KM` | Frontend build-time only | Hysteresis around the two routing thresholds (default `0.1`). |
+| `ROUTE_LOCAL_DELIVERY_MAX_KM` | Express host only | Server-side maximum straight-line distance for directions requests (default `5` km); keep it aligned with `VITE_LOCAL_DELIVERY_MAX_KM`. |
 | `ADMIN_KERBS`, `MODERATOR_KERBS` | Express host only | Optional comma-separated moderator allowlists. |
 | `MAX_IMAGE_BYTES`, `MAX_IMAGE_WIDTH`, `MAX_IMAGE_HEIGHT`, `MAX_IMAGE_PIXELS`, `MAX_CONCURRENT_IMAGE_UPLOADS` | Express host only | Upload validation/resource limits. |
 | `MAX_USER_IMAGE_STORAGE_BYTES`, `MAX_GLOBAL_IMAGE_STORAGE_BYTES` | Express host only | Database-backed image storage quotas. |
@@ -67,6 +73,7 @@ Separate Cloudflare Pages Preview and Production bindings and Render Preview/Sta
    - `SESSION_SECRET`: a newly generated random value (32+ characters; do not reuse the local placeholder).
    - `APP_BASE_URL`: the Cloudflare production origin, e.g. `https://<project>.pages.dev`; initially set this after creating the Pages project, then redeploy.
    - `BACKGROUND_JOB_SECRET`: a different random value from `SESSION_SECRET`.
+   - `MODERATION_MODE`: `full` (the Render blueprint sets this explicitly; production startup rejects `auto_approve`).
    - `ADMIN_KERBS` or `MODERATOR_KERBS` only if moderation access is not assigned in the user data.
 5. Confirm the Render service reaches `/health/ready` with HTTP 200. It returns only readiness flags and missing variable names, not connection details.
 
@@ -141,6 +148,9 @@ Thus the preview configuration can be $0/month, subject to account quotas. Rende
 
 1. Use Node.js 22.12+ (22.x), Docker, and `docker compose up -d --wait` for the local Mongo replica set.
 2. Copy `backend/.env.example` to `backend/.env`; use a local-only `SESSION_SECRET` with 32+ random characters. Keep the local Mongo URI pointed at `127.0.0.1`.
+   - Local development defaults to `MODERATION_MODE=auto_approve`. This only starts with loopback MongoDB and local application URLs; do not point it at shared or hosted data.
+   - Set `MODERATION_MODE=basic` to run lightweight text checks and send uncertain content and all quest images to the moderator queue.
+   - Set `MODERATION_MODE=full` to restore the current full policy and manual review flow.
 3. In one terminal: `cd backend; npm ci; npm start`.
 4. In another: `cd frontend; npm ci; npm run dev`.
 5. Vite proxies `/api` to `http://127.0.0.1:3000`; set `VITE_API_PROXY_TARGET` to override locally. Never use local `.env` values for hosted secrets.

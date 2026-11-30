@@ -1,8 +1,10 @@
 const { MongoClient, ObjectId } = require("mongodb");
 const { canTransition, normalizeQuestStatus, canAccept, cancellationStatus, expirationGraceDeadline, shouldArchiveExpiredQuest } = require("./quest-lifecycle.js");
 const { schemas } = require("./validation.js");
+const { STAGES, BACK, LABELS, UNDO_MS, isDelivery, deliveryStage, hasPickup, pickupRadius, distanceMeters, deliveryPreview } = require("./delivery-policy.js");
 const { REVIEW_WINDOW_MS, REVIEW_TAGS, reviewStarValue, isPublishedReview, normalizeTags, reviewWindowEnd } = require("./review-policy.js");
 const { moderationMessage } = require("./moderation-policy.js");
+const { INTERESTS, CAMPUS_REGIONS, normalizeSearchQuery, escapeRegex, prioritizeExactUsername, isEligibleForDiscovery, namePrefixes, scoreRecommendation } = require("./user-discovery.js");
 require("dotenv").config();
 
 const uri = process.env.MONGODB_URI;
@@ -81,11 +83,20 @@ function publicQuest(request, viewer, viewerIsParty) {
     else delete result.imageUrl;
     if (result.completionReceipt?.imageId instanceof ObjectId) result.completionReceipt.imageUrl = `/api/images/${result.completionReceipt.imageId}`;
     else if (result.completionReceipt) delete result.completionReceipt.imageUrl;
-    if (result.helperLocation?.updatedAt && new Date(result.helperLocation.updatedAt).getTime() < Date.now() - 2 * 60 * 1000) delete result.helperLocation;
+    const viewerIsRequester = viewerIsParty && matchesIdentity(request, viewer, "requesterId", "requester");
+    const sharedLocationVisible = viewerIsRequester && status === "in_progress" && request.locationSharingEnabled === true;
+    result.locationSharingEnabled = viewerIsParty && status === "in_progress" && request.locationSharingEnabled === true;
+    const sharedLocationAge = result.helperLocation ? Date.now() - new Date(result.helperLocation.updatedAt).getTime() : Infinity;
+    if (!sharedLocationVisible || !result.helperLocation || !Number.isFinite(Number(result.helperLocation.lat)) || !Number.isFinite(Number(result.helperLocation.lng))
+        || Number(result.helperLocation.lat) < -90 || Number(result.helperLocation.lat) > 90 || Number(result.helperLocation.lng) < -180 || Number(result.helperLocation.lng) > 180
+        || !Number.isFinite(sharedLocationAge) || sharedLocationAge < 0 || sharedLocationAge >= 2 * 60 * 1000) delete result.helperLocation;
     delete result.idempotencyKey;
     delete result.payloadFingerprint;
     delete result.reviewSubmissionVersion;
     delete result.moderationSignals;
+    delete result.moderationHistory;
+    delete result.moderationHistoryEntry;
+    delete result.moderationSource;
     if (!viewerIsParty) {
         delete result.moderationPolicyVersion;
         delete result.moderationCategories;
@@ -104,10 +115,37 @@ function publicQuest(request, viewer, viewerIsParty) {
         delete result.paymentSentAt;
         delete result.paymentConfirmedAt;
         delete result.requesterApprovedAt;
-    } else if (viewer === request.requester) {
+    } else if (viewerIsRequester) {
         const paymentInfoMayBeShown = ["awaiting_payment", "payment_sent", "completed"].includes(result.status)
             || (result.status === "disputed" && ["awaiting_payment", "payment_sent"].includes(request.disputedFromStatus));
         if (!paymentInfoMayBeShown && result.agreementSnapshot) result.agreementSnapshot = { ...result.agreementSnapshot, paymentInstructions: "" };
+    }
+    delete result.deliveryAudit;
+    delete result.messageVersion;
+    if (isDelivery(request)) {
+        const stage = deliveryStage(request);
+        if (!viewerIsRequester && !(viewerIsParty && hasPickup(stage))) {
+            delete result.dropoff;
+            delete result.dropoffLocation;
+            if (result.agreementSnapshot) {
+                const { dropoff: _dropoff, ...agreement } = result.agreementSnapshot;
+                result.agreementSnapshot = agreement;
+            }
+        }
+        if (!viewerIsRequester) delete result.lastCancellation;
+        if (viewerIsParty && stage) {
+            result.deliveryStage = stage;
+            result.deliveryVersion = request.deliveryVersion ?? 0;
+            result.pickupRadiusMeters = pickupRadius();
+        } else {
+            delete result.deliveryStage;
+            delete result.deliveryVersion;
+            delete result.deliveryMilestones;
+            delete result.deliveryUndoUntil;
+            delete result.deliveryCorrection;
+            delete result.progressHistory;
+        }
+        if (status === "open") result.deliveryPreview = deliveryPreview(request);
     }
     return result;
 }
@@ -136,9 +174,21 @@ class DBController {
         this.questModerationCases = this.db.collection("questModerationCases");
         this.images = this.db.collection("images");
         this.imageStorage = this.db.collection("imageStorage");
+        this.recentUserSearches = this.db.collection("recentUserSearches");
+        this.recommendationImpressions = this.db.collection("recommendationImpressions");
 
         await this.users.createIndex({ kerb: 1 }, { unique: true });
         await this.users.createIndex({ identityProvider: 1, externalIdentityId: 1 }, { unique: true, partialFilterExpression: { externalIdentityId: { $type: "string" } }, name: "external_identity" });
+        await this.users.createIndex({ kerbSearch: 1 }, { name: "user_kerb_search" });
+        await this.users.createIndex({ namePrefixes: 1 }, { name: "user_name_prefix_search" });
+        await this.users.createIndex({ lastActiveAt: -1, createdAt: -1 }, { name: "user_discovery_activity" });
+        await this.users.createIndex({ blockedUserIds: 1 }, { name: "user_blocked_by" });
+        await this.users.createIndex({ blocked: 1 }, { name: "user_legacy_blocked_by" });
+        await this.recentUserSearches.createIndex({ viewerId: 1, selectedAt: -1 }, { name: "recent_user_searches" });
+        await this.recentUserSearches.createIndex({ viewerId: 1, targetKerb: 1 }, { unique: true, name: "recent_user_search_unique" });
+        await this.recentUserSearches.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "recent_user_search_expiry" });
+        await this.recommendationImpressions.createIndex({ viewerId: 1, candidateId: 1 }, { unique: true, name: "recommendation_impression_unique" });
+        await this.recommendationImpressions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "recommendation_impression_expiry" });
         await this.requests.createIndex({ requester: 1, createdAt: -1 });
         await this.requests.createIndex({ requesterId: 1, createdAt: -1 });
         await this.requests.createIndex({ helperId: 1, status: 1 });
@@ -170,6 +220,7 @@ class DBController {
             this.requests.updateMany({ "completionReceipt.imageUrl": /^data:image\//i }, { $unset: { "completionReceipt.imageUrl": "" } }),
         ]);
         await this.initializeIdentitySchema();
+        await this.initializeDiscoverySchema();
     }
 
     async close() {
@@ -184,7 +235,7 @@ class DBController {
 
     async storeSanitizedImage(owner, purpose, sanitized) {
         const identity = actorIdentity(owner);
-        if (!schemas.objectId(identity.userId) || !["quest", "completion", "message"].includes(purpose)) throw new Error("Invalid image owner or purpose.");
+        if (!schemas.objectId(identity.userId) || !["quest", "completion", "message", "profile"].includes(purpose)) throw new Error("Invalid image owner or purpose.");
         const ownerId = new ObjectId(identity.userId);
         const imageId = new ObjectId();
         const now = new Date();
@@ -219,6 +270,11 @@ class DBController {
         const identity = actorIdentity(viewer);
         const isOwner = image.ownerId && schemas.objectId(identity.userId) && String(image.ownerId) === identity.userId;
         if (isOwner) return image;
+        if (image.purpose === "profile") {
+            const profileOwner = await this.users.findOne({ pfp: image._id }, { projection: { kerb: 1 } });
+            if (!profileOwner || await this.isBlockedEitherWay(viewer, profileOwner.kerb)) return null;
+            return image;
+        }
         const moderatorKerbs = new Set([...(process.env.ADMIN_KERBS ?? "").split(","), ...(process.env.MODERATOR_KERBS ?? "").split(",")].map(value => value.trim()).filter(Boolean));
         if ((viewer?.roles ?? []).some(role => ["admin", "moderator"].includes(role)) || moderatorKerbs.has(identity.kerb)) {
             const openCase = await this.questModerationCases.findOne({ questId: image.requestId, status: "open", imageNeedsReview: true });
@@ -229,7 +285,9 @@ class DBController {
         if (!quest) return null;
         const referenceId = image.purpose === "quest" ? quest.imageId : quest.completionReceipt?.imageId;
         if (image.purpose === "message") {
-            const linkedMessage = await this.messages.findOne({ requestId: quest._id, imageIds: image._id }, { projection: { _id: 1 } });
+            if (!quest.helper || ![quest.requester, quest.helper].includes(actorKerb(viewer))) return null;
+            const linkedMessage = await this.messages.findOne({ requestId: quest._id, imageIds: image._id,
+                ...(isDelivery(quest) && quest.acceptedAt ? { createdAt: { $gte: new Date(quest.acceptedAt) } } : {}) }, { projection: { _id: 1 } });
             return linkedMessage ? image : null;
         }
         return String(referenceId ?? "") === String(image._id) ? image : null;
@@ -285,6 +343,22 @@ class DBController {
         await Promise.all([...operations].filter(([, writes]) => writes.length).map(([collection, writes]) => collection.bulkWrite(writes, { ordered: false })));
     }
 
+    async initializeDiscoverySchema() {
+        const users = this.users.find({ kerb: { $type: "string" }, $or: [{ kerbSearch: { $exists: false } }, { namePrefixes: { $exists: false } }, { publicDiscoveryEnabled: { $exists: false } }, { personalizedRecommendationsEnabled: { $exists: false } }, { interests: { $exists: false } }, { campusRegion: { $exists: false } }] }, { projection: { kerb: 1, name: 1, kerbSearch: 1, namePrefixes: 1, publicDiscoveryEnabled: 1, personalizedRecommendationsEnabled: 1, interests: 1, campusRegion: 1 } });
+        const operations = [];
+        for await (const user of users) {
+            const set = {};
+            if (user.kerbSearch === undefined) set.kerbSearch = normalizeSearchQuery(user.kerb);
+            if (user.namePrefixes === undefined) set.namePrefixes = namePrefixes(user.name);
+            if (user.publicDiscoveryEnabled === undefined) set.publicDiscoveryEnabled = true;
+            if (user.personalizedRecommendationsEnabled === undefined) set.personalizedRecommendationsEnabled = true;
+            if (user.interests === undefined) set.interests = [];
+            if (user.campusRegion === undefined) set.campusRegion = null;
+            operations.push({ updateOne: { filter: { _id: user._id }, update: { $set: set } } });
+        }
+        for (let index = 0; index < operations.length; index += 500) await this.users.bulkWrite(operations.slice(index, index + 500), { ordered: false });
+    }
+
     async userIsSuspended(actor, now = new Date(), session) {
         const identity = actorIdentity(actor);
         const selector = schemas.objectId(identity.userId) ? { _id: new ObjectId(identity.userId) } : { kerb: identity.kerb };
@@ -320,7 +394,7 @@ class DBController {
             if (status !== "open" && !party) continue;
             if (status === "open" && requestExpiry(request) <= Date.now()) continue;
             if (!party && viewer && request.requester && await this.isBlockedEitherWay(viewer, { userId: request.requesterId ? String(request.requesterId) : "", kerb: request.requester })) continue;
-            visible.push(publicQuest(request, actorKerb(viewer), Boolean(party)));
+            visible.push(publicQuest(request, viewer, Boolean(party)));
         }
         return visible;
     }
@@ -337,8 +411,9 @@ class DBController {
                 const userSelector = requesterId ? { _id: requesterId } : { kerb: request.requester };
                 const user = await this.users.findOneAndUpdate(userSelector, { $inc: { questActivityVersion: 1 } }, { session, returnDocument: "after" });
                 if (!user || user.moderationStatus === "permanently_suspended" || (user.moderationStatus === "suspended" && (!user.suspendedUntil || user.suspendedUntil > now))) return null;
+                const { moderationHistoryEntry, ...questRequest } = request;
                 const document = {
-                    ...request,
+                    ...questRequest,
                     requesterId: user._id,
                     ...(request.imageId ? { imageId: new ObjectId(request.imageId) } : {}),
                     pay: rewardCents / 100,
@@ -346,8 +421,10 @@ class DBController {
                     status: "open",
                     moderationStatus: request.moderationStatus ?? "approved",
                     moderationPolicyVersion: request.moderationPolicyVersion ?? null,
+                    moderationSource: request.moderationSource ?? "legacy",
                     moderationCategories: request.moderationCategories ?? [],
                     moderationSignals: request.moderationSignals ?? [],
+                    moderationHistory: moderationHistoryEntry ? [moderationHistoryEntry] : [],
                     moderationMessage: request.moderationStatus === "pending_review" ? moderationMessage("pending_review") : null,
                     createdAt: now,
                     expiresAt: new Date(Date.parse(request.end)),
@@ -382,11 +459,13 @@ class DBController {
         if (quest.end != null) filter.end = quest.end;
         else if (quest.expiresAt) filter.expiresAt = quest.expiresAt;
         else if (quest.createdAt) filter.createdAt = quest.createdAt;
-        const set = { ...changes, ...(wasExpired ? { status: "open" } : {}) };
+        const { moderationHistoryEntry, ...questChanges } = changes;
+        const set = { ...questChanges, ...(wasExpired ? { status: "open" } : {}) };
         const update = { $set: set };
+        if (moderationHistoryEntry) update.$push = { moderationHistory: moderationHistoryEntry };
         if (wasExpired) {
             update.$unset = { expiredAt: "", expirationGraceUntil: "", archivedAt: "" };
-            update.$push = { statusHistory: { from: "expired", to: "open", by: actorKerb(requester), byId: schemas.objectId(actorIdentity(requester).userId) ? new ObjectId(actorIdentity(requester).userId) : null, reason: "requester_extended_deadline", at: new Date() } };
+            update.$push = { ...(update.$push ?? {}), statusHistory: { from: "expired", to: "open", by: actorKerb(requester), byId: schemas.objectId(actorIdentity(requester).userId) ? new ObjectId(actorIdentity(requester).userId) : null, reason: "requester_extended_deadline", at: new Date() } };
         }
         if (changes.moderationStatus === "approved") update.$set.moderationMessage = null;
         return this.client.withSession(session => session.withTransaction(async () => {
@@ -447,9 +526,20 @@ class DBController {
                 paymentInstructions: sanitizeText(helperUser?.paymentInstructions, 160),
             };
             const updated = await this.requests.findOneAndUpdate(filter, {
-                $set: { helper: helperKerb, helperId: helperUser._id, status: "in_progress", questStage: 0, acceptedAt: acceptanceTime, agreementSnapshot: snapshot },
-                $push: { statusHistory: { from: "open", to: "in_progress", by: helperKerb, at: acceptanceTime } },
+                $set: { helper: helperKerb, helperId: helperUser._id, status: "in_progress", questStage: 0, acceptedAt: acceptanceTime, agreementSnapshot: snapshot, locationSharingEnabled: false,
+                    ...(isDelivery(candidate) ? { deliveryStage: "accepted", deliveryMilestones: { accepted: acceptanceTime } } : {}) },
+                ...(isDelivery(candidate) ? { $inc: { deliveryVersion: 1 } } : {}),
+                $unset: { helperLocation: "" },
+                $push: {
+                    statusHistory: { from: "open", to: "in_progress", by: helperKerb, at: acceptanceTime },
+                    ...(isDelivery(candidate) ? { deliveryAudit: { assignment: acceptanceTime, action: "accept", from: null, to: "accepted", by: helperKerb, at: acceptanceTime } } : {}),
+                },
             }, { session, returnDocument: "after" });
+            if (updated && isDelivery(updated)) {
+                await this.addNotificationOnce({ userId: String(updated.requesterId ?? ""), kerb: updated.requester },
+                    { type: "accepted", title: "Quest accepted", message: "Your delivery quest has been accepted.", requestId: id },
+                    `delivery:${id}:${acceptanceTime.getTime()}:accepted`, session);
+            }
             return updated;
         }));
         return result;
@@ -507,7 +597,7 @@ class DBController {
 
     async updateQuestStage(id, helper, stage) {
         const quest = await this.requests.findOne({ $and: [{ _id: new ObjectId(id), deletedAt: null }, identityClause(helper, "helperId", "helper")] });
-        if (!quest || normalizeQuestStatus(quest.status) !== "in_progress") return null;
+        if (!quest || isDelivery(quest) || normalizeQuestStatus(quest.status) !== "in_progress") return null;
         const nextStage = stage === "started" ? 1 : stage === "picked_up" ? 2 : null;
         if (nextStage == null || nextStage !== (quest.questStage ?? 0) + 1) return null;
         const now = new Date();
@@ -518,12 +608,107 @@ class DBController {
         return result.modifiedCount ? quest : null;
     }
 
+    async updateDelivery(id, actor, input) {
+        const { action, version, operationId, confirmed, proximityAcknowledged, location, reason } = input;
+        return this.client.withSession(session => session.withTransaction(async () => {
+            const quest = await this.requests.findOne({ _id: new ObjectId(id), deletedAt: null }, { session });
+            const requester = matchesIdentity(quest, actor, "requesterId", "requester");
+            const helper = matchesIdentity(quest, actor, "helperId", "helper");
+            const stage = deliveryStage(quest);
+            const status = normalizeQuestStatus(quest?.status);
+            if (!stage || (!helper && !requester)) return { error: 403 };
+            const duplicate = (quest.deliveryAudit ?? []).some(event => event.operationId === operationId && event.by === actorKerb(actor) && String(event.assignment ?? "") === String(quest.acceptedAt ?? ""));
+            if (duplicate) return { quest: publicQuest(quest, actor, true) };
+            if ((quest.deliveryVersion ?? 0) !== version) return { error: 409 };
+            const now = new Date();
+            const pending = quest.deliveryCorrection?.state === "pending";
+            const next = STAGES[STAGES.indexOf(stage) + 1];
+            const back = BACK[stage];
+            let target = stage;
+            let correction = quest.deliveryCorrection ?? null;
+            let notification;
+            const currentMilestones = quest.deliveryMilestones ?? { accepted: quest.acceptedAt, [stage]: quest.lastProgressAt ?? quest.acceptedAt };
+            const milestones = { ...currentMilestones };
+            let undoUntil = null;
+            if (helper && !pending && status === "in_progress" && action === "advance" && next) {
+                if (["picked_up", "delivered"].includes(next) && confirmed !== true) return { error: 422, message: "Confirm the physical milestone first." };
+                if (next === "picked_up" && location && Number.isFinite(location.accuracy) && location.accuracy >= 0 && location.accuracy <= pickupRadius()
+                    && schemas.latitude(location.lat) && schemas.longitude(location.lng)) {
+                    const distance = distanceMeters(location, quest.pickupLocation);
+                    if (distance != null && distance - location.accuracy > pickupRadius() && proximityAcknowledged !== true) {
+                        return { error: 422, message: "Your location appears far from pickup. Confirm again only if you collected the item.", proximityWarning: true };
+                    }
+                }
+                target = next;
+                if (BACK[target]) undoUntil = new Date(now.getTime() + UNDO_MS);
+                notification = ["Delivery update", LABELS[STAGES.indexOf(target)] + (target === "delivered" ? ". Please confirm completion." : ".")];
+            } else if (helper && !pending && status === "in_progress" && back && (action === "back" || (action === "undo" && quest.deliveryUndoUntil > now))) {
+                target = back;
+                notification = ["Delivery status corrected", `Current stage: ${LABELS[STAGES.indexOf(target)]}.`];
+            } else if (helper && !pending && action === "request_correction"
+                && ((stage === "picked_up" && status === "in_progress") || (stage === "delivered" && status === "pending_review"))
+                && reason) {
+                correction = { state: "pending", stage, reason, requestedAt: now };
+                notification = ["Delivery correction requested", "Your deliverer requested a correction. Open the quest to review it."];
+            } else if (requester && pending && ["in_progress", "pending_review"].includes(status) && ["approve_correction", "decline_correction"].includes(action)) {
+                const approved = action === "approve_correction";
+                correction = { ...correction, state: approved ? "approved" : "declined", resolvedAt: now };
+                if (approved) target = stage === "delivered" ? "heading_to_dropoff" : "arrived_at_pickup";
+                notification = ["Delivery correction reviewed", approved ? "The requester approved the correction." : "The requester declined the correction. Open the quest to report a problem if needed."];
+            } else return { error: 409 };
+
+            if (target !== stage) {
+                if (STAGES.indexOf(target) < STAGES.indexOf(stage)) {
+                    for (const milestone of STAGES.slice(STAGES.indexOf(target) + 1)) delete milestones[milestone];
+                } else milestones[target] = now;
+            }
+            const set = { deliveryStage: target, deliveryMilestones: milestones, deliveryUndoUntil: undoUntil, deliveryCorrection: correction, lastProgressAt: now };
+            const push = { deliveryAudit: { operationId, assignment: quest.acceptedAt ?? null, action, from: stage, to: target, by: actorKerb(actor), at: now, ...(action === "request_correction" ? { reason } : {}) } };
+            const unset = {};
+            if (target === "delivered" && stage !== target) {
+                set.status = "pending_review";
+                set.completionSubmission = { description: "The deliverer confirmed delivery.", submittedAt: now };
+                set.locationSharingEnabled = false;
+                unset.helperLocation = "";
+                push.statusHistory = { from: status, to: set.status, by: actorKerb(actor), at: now };
+            } else if (stage === "delivered" && target !== stage) {
+                set.status = "in_progress";
+                unset.completionSubmission = "";
+                push.deliveryAudit.previousSubmission = quest.completionSubmission;
+                push.statusHistory = { from: status, to: set.status, by: actorKerb(actor), at: now };
+            }
+            const updated = await this.requests.findOneAndUpdate(
+                { _id: quest._id, status: quest.status, deliveryVersion: quest.deliveryVersion ?? null, deletedAt: null },
+                { $set: set, $inc: { deliveryVersion: 1 }, $push: push, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+                { session, returnDocument: "after" },
+            );
+            if (!updated) return { error: 409 };
+            const recipient = requester ? { userId: String(quest.helperId ?? ""), kerb: quest.helper } : { userId: String(quest.requesterId ?? ""), kerb: quest.requester };
+            const assignment = new Date(quest.acceptedAt ?? 0).getTime();
+            // Suppress repeat forward/back notifications for the same stage of the same assignment.
+            const eventKey = action === "advance" ? target : ["back", "undo"].includes(action) ? `back:${stage}` : operationId;
+            await this.addNotificationOnce(recipient, { type: "delivery", title: notification[0], message: notification[1], requestId: id }, `delivery:${id}:${assignment}:${eventKey}`, session);
+            return { quest: publicQuest(updated, actor, true) };
+        }));
+    }
+
     async updateQuestHelperLocation(id, helper, lat, lng) {
         const now = new Date();
         return this.requests.findOneAndUpdate({ $and: [
-            { _id: new ObjectId(id), status: "in_progress", deletedAt: null },
+            { _id: new ObjectId(id), status: "in_progress", locationSharingEnabled: true, deletedAt: null },
             identityClause(helper, "helperId", "helper"),
         ] }, { $set: { helperLocation: { lat, lng, updatedAt: now } } }, { returnDocument: "after" });
+    }
+
+    async updateQuestLocationSharing(id, helper, enabled) {
+        if (typeof enabled !== "boolean") return null;
+        const update = enabled
+            ? { $set: { locationSharingEnabled: true } }
+            : { $set: { locationSharingEnabled: false }, $unset: { helperLocation: "" } };
+        return this.requests.findOneAndUpdate({ $and: [
+            { _id: new ObjectId(id), status: "in_progress", deletedAt: null },
+            identityClause(helper, "helperId", "helper"),
+        ] }, update, { returnDocument: "after" });
     }
 
     async changeQuestState({ id, actor, from, to, fields = {} }) {
@@ -545,7 +730,7 @@ class DBController {
         const now = new Date();
         return this.client.withSession(session => session.withTransaction(async () => {
             const quest = await this.requests.findOne({ $and: [{ _id: new ObjectId(id), deletedAt: null }, identityClause(requester, "requesterId", "requester")] }, { session });
-            if (!quest || normalizeQuestStatus(quest.status) !== "in_progress") return null;
+            if (!quest || isDelivery(quest) || normalizeQuestStatus(quest.status) !== "in_progress") return null;
             const identity = actorIdentity(requester);
             const receipt = { evidence, submittedAt: now, submittedById: quest.requesterId ?? null };
             if (imageId) {
@@ -557,7 +742,7 @@ class DBController {
             }
             const updated = await this.requests.findOneAndUpdate(
                 { $and: [{ _id: quest._id, status: quest.status, deletedAt: null }, identityClause(requester, "requesterId", "requester")] },
-                { $set: { status: "awaiting_payment", completionReceipt: receipt, requesterApprovedAt: now, requesterApprovedById: quest.requesterId ?? null },
+                { $set: { status: "awaiting_payment", completionReceipt: receipt, requesterApprovedAt: now, requesterApprovedById: quest.requesterId ?? null, locationSharingEnabled: false },
                     $unset: { helperLocation: "" },
                     $push: { statusHistory: { from: "in_progress", to: "awaiting_payment", by: actorKerb(requester), at: now } } },
                 { returnDocument: "after", session }
@@ -570,10 +755,11 @@ class DBController {
     async approveCompletion(id, requester) {
         const now = new Date();
         const quest = await this.requests.findOne({ $and: [{ _id: new ObjectId(id), deletedAt: null }, identityClause(requester, "requesterId", "requester")] });
-        if (!quest || normalizeQuestStatus(quest.status) !== "pending_review") return null;
+        if (!quest || normalizeQuestStatus(quest.status) !== "pending_review" || quest.deliveryCorrection?.state === "pending") return null;
         return this.requests.findOneAndUpdate(
-            { $and: [{ _id: quest._id, status: quest.status, deletedAt: null }, identityClause(requester, "requesterId", "requester")] },
-            { $set: { status: "awaiting_payment", requesterApprovedAt: now, requesterApprovedById: quest.requesterId ?? null },
+            { $and: [{ _id: quest._id, status: quest.status, deliveryVersion: quest.deliveryVersion ?? null, "deliveryCorrection.state": { $ne: "pending" }, deletedAt: null }, identityClause(requester, "requesterId", "requester")] },
+            { $set: { status: "awaiting_payment", requesterApprovedAt: now, requesterApprovedById: quest.requesterId ?? null, locationSharingEnabled: false },
+                $unset: { helperLocation: "" },
                 $push: { statusHistory: { from: "pending_review", to: "awaiting_payment", by: actorKerb(requester), at: now } } },
             { returnDocument: "after" }
         );
@@ -597,7 +783,8 @@ class DBController {
         if (!quest || normalizeQuestStatus(quest.status) !== "payment_sent") return null;
         return this.requests.findOneAndUpdate(
             { $and: [{ _id: quest._id, status: quest.status, deletedAt: null }, identityClause(helper, "helperId", "helper")] },
-            { $set: { status: "completed", paymentConfirmedAt: now, completedAt: now, paymentConfirmedBy: actorKerb(helper), paymentConfirmedById: quest.helperId ?? null },
+            { $set: { status: "completed", paymentConfirmedAt: now, completedAt: now, paymentConfirmedBy: actorKerb(helper), paymentConfirmedById: quest.helperId ?? null, locationSharingEnabled: false },
+                $unset: { helperLocation: "" },
                 $push: { statusHistory: { from: "payment_sent", to: "completed", by: actorKerb(helper), at: now } } },
             { returnDocument: "after" }
         );
@@ -609,6 +796,7 @@ class DBController {
         const isHelper = matchesIdentity(quest, actor, "helperId", "helper");
         if (!quest || (!isRequester && !isHelper)) return null;
         const status = normalizeQuestStatus(quest.status);
+        if (isDelivery(quest) && (hasPickup(deliveryStage(quest)) || quest.deliveryCorrection?.state === "pending")) return null;
         if (!canTransition(status, "cancelled") && !(isHelper && status === "in_progress")) return null;
         const now = new Date();
         const identity = actorIdentity(actor);
@@ -632,13 +820,29 @@ class DBController {
             cancelledById: schemas.objectId(identity.userId) ? new ObjectId(identity.userId) : null,
             autoReopened: reopenStatus === "open",
         };
-        const filter = { _id: quest._id, status: quest.status, deletedAt: null, ...identityClause(actor, isHelper ? "helperId" : "requesterId", isHelper ? "helper" : "requester") };
+        const filter = { _id: quest._id, status: quest.status, deliveryVersion: quest.deliveryVersion ?? null, deletedAt: null, ...identityClause(actor, isHelper ? "helperId" : "requesterId", isHelper ? "helper" : "requester") };
         const update = {
             $set: { status: targetStatus, lastCancellation: cancellation, ...(targetStatus === "expired" ? { expiredAt: new Date(deadline), expirationGraceUntil: new Date(expirationGraceDeadline(deadline)) } : {}) },
             $push: { statusHistory: { from: status, to: targetStatus, by: actorKerb(actor), byId: cancellation.cancelledById, reason: cancellation.reason, previousAcceptor: cancellation.previousAcceptor, previousAcceptorId: cancellation.previousAcceptorId, at: now } },
         };
-        if (reopenStatus) update.$unset = { helper: "", helperId: "", acceptedAt: "", agreementSnapshot: "", questStage: "", helperLocation: "" };
-        else if (isHelper) update.$unset = { helperLocation: "" };
+        update.$set.locationSharingEnabled = false;
+        if (reopenStatus) update.$unset = { helper: "", helperId: "", acceptedAt: "", agreementSnapshot: "", questStage: "", helperLocation: "", deliveryStage: "", deliveryMilestones: "", deliveryUndoUntil: "", deliveryCorrection: "" };
+        else update.$unset = { helperLocation: "" };
+        if (isDelivery(quest)) {
+            return this.client.withSession(session => session.withTransaction(async () => {
+                const updated = await this.requests.findOneAndUpdate(filter, update, { returnDocument: "after", session });
+                if (!updated) return null;
+                const recipient = isHelper
+                    ? { userId: String(quest.requesterId ?? ""), kerb: quest.requester }
+                    : { userId: String(quest.helperId ?? ""), kerb: quest.helper };
+                const type = targetStatus === "open" ? "quest_reopened" : targetStatus === "expired" ? "expired" : "cancelled";
+                const message = targetStatus === "open" ? "The deliverer cancelled before pickup. Your quest is available again."
+                    : targetStatus === "expired" ? "The deliverer cancelled before pickup after the deadline. Your quest has expired."
+                        : "The delivery quest was cancelled.";
+                await this.addNotificationOnce(recipient, { type, title: "Delivery cancelled", message, requestId: id }, `quest-cancel:${id}:${now.getTime()}`, session);
+                return updated;
+            }));
+        }
         return this.requests.findOneAndUpdate(filter, update, { returnDocument: "after" });
     }
 
@@ -651,7 +855,8 @@ class DBController {
             if (!quest || (!isRequester && !isHelper) || !canTransition(status, "disputed")) return null;
             const now = new Date();
             const update = await this.requests.updateOne({ _id: quest._id, status: quest.status }, {
-                $set: { status: "disputed", disputedFromStatus: status, disputeOpenedAt: now },
+                $set: { status: "disputed", disputedFromStatus: status, disputeOpenedAt: now, locationSharingEnabled: false },
+                $unset: { helperLocation: "" },
                 $push: { statusHistory: { from: status, to: "disputed", by: actorKerb(reporter), at: now } },
             }, { session });
             if (!update.modifiedCount) return null;
@@ -884,6 +1089,58 @@ class DBController {
         return { disputes, reports, reviewReports: enrichedReviewReports, questModeration: enrichedQuestCases };
     }
 
+    async developmentPendingTestQuests() {
+        const candidates = await this.requests.find({
+            status: "open", moderationStatus: "pending_review", deletedAt: null,
+            removedAt: { $exists: false }, reportedAt: { $exists: false },
+        }).sort({ createdAt: 1 }).limit(100).toArray();
+        const eligible = [];
+        for (const quest of candidates) {
+            const previouslyRejected = (quest.moderationHistory ?? []).some(entry => entry.action === "reject")
+                || Boolean(await this.questModerationCases.findOne({ questId: quest._id, action: "reject" }, { projection: { _id: 1 } }));
+            const reported = Boolean(await this.reports.findOne({ $or: [
+                { questId: quest._id }, { targetQuestId: quest._id }, { target: String(quest._id) },
+            ], status: { $in: ["open", "reviewed"] } }, { projection: { _id: 1 } }));
+            if (previouslyRejected || reported) continue;
+            eligible.push({ id: String(quest._id), title: quest.title ?? quest.description, description: quest.description, category: quest.category, requester: quest.requester, createdAt: quest.createdAt });
+        }
+        return eligible;
+    }
+
+    async approveDevelopmentTestQuests(ids, moderator) {
+        const questIds = [...new Set(ids)].map(id => new ObjectId(id));
+        const identity = actorIdentity(moderator);
+        const moderatorId = schemas.objectId(identity.userId) ? new ObjectId(identity.userId) : null;
+        return this.client.withSession(session => session.withTransaction(async () => {
+            let approved = 0;
+            const skipped = [];
+            for (const questId of questIds) {
+                const quest = await this.requests.findOne({
+                    _id: questId, status: "open", moderationStatus: "pending_review", deletedAt: null,
+                    removedAt: { $exists: false }, reportedAt: { $exists: false },
+                }, { session });
+                if (!quest) { skipped.push(String(questId)); continue; }
+                const previouslyRejected = (quest.moderationHistory ?? []).some(entry => entry.action === "reject")
+                    || Boolean(await this.questModerationCases.findOne({ questId, action: "reject" }, { session, projection: { _id: 1 } }));
+                const reported = Boolean(await this.reports.findOne({ $or: [
+                    { questId }, { targetQuestId: questId }, { target: String(questId) },
+                ], status: { $in: ["open", "reviewed"] } }, { session, projection: { _id: 1 } }));
+                if (previouslyRejected || reported) { skipped.push(String(questId)); continue; }
+                const now = new Date();
+                const decision = "Approved by the administrator as a development test quest.";
+                const changed = await this.requests.updateOne({ _id: questId, status: "open", moderationStatus: "pending_review", deletedAt: null, removedAt: { $exists: false }, reportedAt: { $exists: false } }, {
+                    $set: { moderationStatus: "approved", moderationMessage: null, moderationSource: "development_admin_utility", moderatedAt: now, moderatedBy: identity.kerb, moderationDecision: decision },
+                    $push: { moderationHistory: { action: "approve", source: "development_admin_utility", policyVersion: quest.moderationPolicyVersion ?? null, categories: quest.moderationCategories ?? [], decision, at: now, by: identity.kerb, ...(moderatorId ? { byId: moderatorId } : {}) } },
+                }, { session });
+                if (!changed.modifiedCount) { skipped.push(String(questId)); continue; }
+                await this.questModerationCases.updateMany({ questId, status: "open" }, { $set: { status: "reviewed", action: "approve", decision, resolvedAt: now, resolvedBy: identity.kerb, ...(moderatorId ? { resolvedById: moderatorId } : {}) } }, { session });
+                await this.adminAudit.insertOne({ admin: identity.kerb, ...(moderatorId ? { adminId: moderatorId } : {}), action: "development_approve_quest", targetId: questId, policyVersion: quest.moderationPolicyVersion ?? null, note: decision, createdAt: now }, { session });
+                approved += 1;
+            }
+            return { approved, skipped };
+        }));
+    }
+
     async resolveQuestModeration(caseId, moderator, action, decision) {
         const identity = actorIdentity(moderator);
         const moderatorId = schemas.objectId(identity.userId) ? new ObjectId(identity.userId) : null;
@@ -892,7 +1149,8 @@ class DBController {
             if (!item || !["approve", "reject"].includes(action)) return null;
             const now = new Date();
             const moderationStatus = action === "approve" ? "approved" : "rejected";
-            const updated = await this.requests.updateOne({ _id: item.questId, moderationStatus: "pending_review", deletedAt: null }, { $set: { moderationStatus, moderationMessage: action === "approve" ? null : `${moderationMessage("rejected")} Moderator note: ${decision}`, moderatedAt: now, moderatedBy: identity.kerb, moderationDecision: decision } }, { session });
+            const historyEntry = { action, source: "human_moderator", policyVersion: item.policyVersion ?? null, categories: item.categories ?? [], decision, at: now, by: identity.kerb, ...(moderatorId ? { byId: moderatorId } : {}) };
+            const updated = await this.requests.updateOne({ _id: item.questId, moderationStatus: "pending_review", deletedAt: null }, { $set: { moderationStatus, moderationMessage: action === "approve" ? null : `${moderationMessage("rejected")} Moderator note: ${decision}`, moderationSource: "human_moderator", moderatedAt: now, moderatedBy: identity.kerb, moderationDecision: decision }, $push: { moderationHistory: historyEntry } }, { session });
             if (!updated.modifiedCount) return null;
             await this.questModerationCases.updateOne({ _id: item._id, status: "open" }, { $set: { status: "reviewed", action, decision, resolvedAt: now, resolvedBy: identity.kerb, ...(moderatorId ? { resolvedById: moderatorId } : {}) } }, { session });
             await this.adminAudit.insertOne({ admin: identity.kerb, ...(moderatorId ? { adminId: moderatorId } : {}), action: `quest_${action}`, targetId: item.questId, moderationCaseId: item._id, policyVersion: item.policyVersion, categories: item.categories, note: decision, createdAt: now }, { session });
@@ -947,8 +1205,25 @@ class DBController {
         return update.matchedCount === 1;
     }
 
+    async updateUserProfile(actor, { name, bio, profileImageId }) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId) || typeof name !== "string" || !name.trim() || name.length > 80
+            || typeof bio !== "string" || bio.length > 300
+            || (profileImageId !== null && !schemas.objectId(profileImageId))) return false;
+        const ownerId = new ObjectId(identity.userId);
+        const selector = { _id: ownerId };
+        let pfp = null;
+        if (profileImageId !== null) {
+            const image = await this.images.findOne({ _id: new ObjectId(profileImageId), ownerId, purpose: "profile", requestId: null }, { projection: { _id: 1 } });
+            if (!image) return false;
+            pfp = image._id;
+        }
+        const result = await this.users.updateOne(selector, { $set: { name: name.trim(), namePrefixes: namePrefixes(name), bio: bio.trim(), pfp, profileUpdatedAt: new Date() } });
+        return result.matchedCount === 1;
+    }
+
     async signup(kerb, name, password) {
-        await this.users.insertOne({ kerb, name, bio: "", password, createdAt: new Date(), identityProvider: "local", externalIdentityId: null, verifiedUniversityIdentityId: null, identityVerificationStatus: "unverified", roles: [], strikes: 0, moderationStatus: "active", blocked: [], blockedUserIds: [], pfp: null });
+        await this.users.insertOne({ kerb, kerbSearch: normalizeSearchQuery(kerb), name, namePrefixes: namePrefixes(name), bio: "", password, createdAt: new Date(), identityProvider: "local", externalIdentityId: null, verifiedUniversityIdentityId: null, identityVerificationStatus: "unverified", roles: [], strikes: 0, moderationStatus: "active", blocked: [], blockedUserIds: [], pfp: null, interests: [], campusRegion: null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true });
     }
 
     async findUser(kerb) { return this.users.findOne({ kerb }); }
@@ -983,12 +1258,12 @@ class DBController {
 
     async getPostedRequests(actor) {
         const quests = await this.requests.find({ $and: [identityClause(actor, "requesterId", "requester"), { deletedAt: null }] }).sort({ createdAt: -1 }).toArray();
-        return quests.map(quest => publicQuest(quest, actorKerb(actor), true));
+        return quests.map(quest => publicQuest(quest, actor, true));
     }
 
     async getMyQuests(actor) {
         const quests = await this.requests.find({ $or: [identityClause(actor, "requesterId", "requester"), identityClause(actor, "helperId", "helper")], deletedAt: null }).sort({ createdAt: -1 }).toArray();
-        return Promise.all(quests.map(async quest => ({ ...publicQuest(quest, actorKerb(actor), true), reviewSubmitted: normalizeQuestStatus(quest.status) === "completed" ? await this.hasReviewed(String(quest._id), actor) : false })));
+        return Promise.all(quests.map(async quest => ({ ...publicQuest(quest, actor, true), reviewSubmitted: normalizeQuestStatus(quest.status) === "completed" ? await this.hasReviewed(String(quest._id), actor) : false })));
     }
 
     async getRequestById(id) { return this.requests.findOne({ _id: new ObjectId(id), deletedAt: null }); }
@@ -998,11 +1273,29 @@ class DBController {
         if (!quest) return null;
         const party = matchesIdentity(quest, viewer, "requesterId", "requester") || matchesIdentity(quest, viewer, "helperId", "helper");
         if (!party && (quest.moderationStatus ?? "approved") !== "approved") return null;
-        const viewerKerb = actorKerb(viewer);
         const openAndAvailable = normalizeQuestStatus(quest.status) === "open" && requestExpiry(quest) > Date.now();
         if (!party && !openAndAvailable) return null;
         if (!party && quest.requester && await this.isBlockedEitherWay(viewer, { userId: quest.requesterId ? String(quest.requesterId) : "", kerb: quest.requester })) return null;
-        return publicQuest(quest, viewerKerb, party);
+        return publicQuest(quest, viewer, party);
+    }
+
+    async getQuestDirectionsContext(id, viewer, privateOrigin = null, version) {
+        const quest = await this.requests.findOne({ _id: new ObjectId(id), deletedAt: null });
+        const helper = matchesIdentity(quest, viewer, "helperId", "helper");
+        if (!quest || normalizeQuestStatus(quest.status) !== "in_progress" || (!helper && !matchesIdentity(quest, viewer, "requesterId", "requester"))) return null;
+        if (isDelivery(quest) && version !== undefined && String(quest.deliveryVersion ?? 0) !== version) return null;
+        if (privateOrigin && (!helper || !isDelivery(quest))) return null;
+        if (!privateOrigin && quest.locationSharingEnabled !== true) return null;
+        const location = privateOrigin ?? quest.helperLocation;
+        const age = privateOrigin ? 0 : location?.updatedAt ? Date.now() - new Date(location.updatedAt).getTime() : Infinity;
+        if (!location || !Number.isFinite(Number(location.lat)) || Number(location.lat) < -90 || Number(location.lat) > 90
+            || !Number.isFinite(Number(location.lng)) || Number(location.lng) < -180 || Number(location.lng) > 180
+            || !Number.isFinite(age) || age < 0 || age >= 120_000) return null;
+        const headingToDropoff = isDelivery(quest) ? hasPickup(deliveryStage(quest)) : (quest.questStage ?? 0) >= 2;
+        const destinationRecord = headingToDropoff ? quest.dropoffLocation : quest.pickupLocation;
+        if (!destinationRecord || !Number.isFinite(Number(destinationRecord.lat)) || Number(destinationRecord.lat) < -90 || Number(destinationRecord.lat) > 90
+            || !Number.isFinite(Number(destinationRecord.lng)) || Number(destinationRecord.lng) < -180 || Number(destinationRecord.lng) > 180) return null;
+        return { origin: [Number(location.lat), Number(location.lng)], destination: [Number(destinationRecord.lat), Number(destinationRecord.lng)] };
     }
 
     async deleteRequest(id, actor) {
@@ -1015,9 +1308,10 @@ class DBController {
         return this.requests.updateOne({ $and: [{ _id: quest._id, status: quest.status, deletedAt: null }, identityClause(actor, "requesterId", "requester")] }, { $set: { deletedAt: new Date(), archivedAt: new Date(), deletionReason: "requester_deleted" } });
     }
 
-    async getQuestMessages(requestId, since = null) {
+    async getQuestMessages(requestId, since = null, assignmentStart = null) {
         const filter = { requestId: new ObjectId(requestId) };
         if (since && Number.isFinite(Date.parse(since))) filter.createdAt = { $gt: new Date(since) };
+        if (assignmentStart) filter.createdAt = { ...filter.createdAt, $gte: new Date(assignmentStart) };
         return this.messages.find(filter).sort({ createdAt: 1 }).limit(100).toArray();
     }
 
@@ -1030,6 +1324,10 @@ class DBController {
         const imageObjectIds = imageIds.map(id => new ObjectId(id));
         const message = { requestId: requestObjectId, sender: identity.kerb, senderId: ownerId, text, imageIds: imageObjectIds, createdAt: new Date() };
         return this.client.withSession(session => session.withTransaction(async () => {
+            const quest = await this.requests.findOne({ _id: requestObjectId, deletedAt: null }, { session });
+            if (!quest?.helper || (!matchesIdentity(quest, sender, "helperId", "helper") && !matchesIdentity(quest, sender, "requesterId", "requester"))) return null;
+            // Serialize a message with cancellation or reassignment of this conversation.
+            await this.requests.updateOne({ _id: requestObjectId }, { $inc: { messageVersion: 1 } }, { session });
             if (imageObjectIds.length) {
                 const ownedImages = await this.images.find({ _id: { $in: imageObjectIds }, ownerId, purpose: "message", requestId: null }, { session, projection: { _id: 1 } }).toArray();
                 if (ownedImages.length !== imageObjectIds.length) throw new Error("One or more message photos are no longer available. Please attach them again.");
@@ -1050,10 +1348,10 @@ class DBController {
         await this.notifications.insertOne({ kerb: identity.kerb || undefined, userId: schemas.objectId(userId) ? new ObjectId(userId) : null, ...notification, readAt: null, createdAt: new Date() });
     }
 
-    async addNotificationOnce(recipient, notification, dedupeKey) {
+    async addNotificationOnce(recipient, notification, dedupeKey, session) {
         const identity = actorIdentity(recipient);
         if (!identity.userId && !identity.kerb) return;
-        const user = !identity.userId && identity.kerb ? await this.users.findOne({ kerb: identity.kerb }, { projection: { _id: 1 } }) : null;
+        const user = !identity.userId && identity.kerb ? await this.users.findOne({ kerb: identity.kerb }, { projection: { _id: 1 }, session }) : null;
         const userId = identity.userId || (user?._id ? String(user._id) : "");
         if (!schemas.objectId(userId) && !identity.kerb) return;
         try {
@@ -1064,10 +1362,10 @@ class DBController {
             ...notification,
             readAt: null,
             createdAt: new Date(),
-            } }, { upsert: true });
+            } }, { upsert: true, session });
             return result.upsertedCount === 1;
         }
-        catch (error) { if (error?.code !== 11000) throw error; }
+        catch (error) { if (session || error?.code !== 11000) throw error; }
     }
 
     async getNotifications(actor) {
@@ -1115,7 +1413,7 @@ class DBController {
         const roleRatings = { asRequester: roleSummary("requester"), asAcceptor: roleSummary("acceptor") };
         const recentReviews = reviews.filter(isPublishedReview).map(review => ({ ...review, role: review.reviewerRole ?? review.role, reviewedUserRole: review.reviewedUserRole ?? (review.role === "completer" ? "acceptor" : "requester"), rating: reviewStarValue(review), tags: review.tags ?? [] }));
         return {
-            userId: String(user._id), kerb: user.kerb, name: user.name, createdAt: user.createdAt ?? null,
+            userId: String(user._id), kerb: user.kerb, name: user.name, bio: user.bio ?? "", pfp: user.pfp ? `/api/images/${user.pfp}` : null, createdAt: user.createdAt ?? null,
             identityVerificationStatus: user.identityProvider === "mit-touchstone" && user.externalIdentityId && user.verifiedUniversityIdentityId && user.identityVerificationStatus === "verified" ? "verified" : "unverified",
             ...(includePrivate ? {
                 moderationStatus: user.moderationStatus ?? "active",
@@ -1135,21 +1433,49 @@ class DBController {
         };
     }
 
-    async searchUsers(query, viewer) {
-        const viewerIdentity = actorIdentity(viewer);
-        const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const [viewerUser, users] = await Promise.all([
-            viewer ? this.users.findOne(schemas.objectId(viewerIdentity.userId) ? { _id: new ObjectId(viewerIdentity.userId) } : { kerb: viewerIdentity.kerb }, { projection: { blocked: 1, blockedUserIds: 1 } }) : null,
-            this.users.find({ $or: [{ name: { $regex: pattern, $options: "i" } }, { kerb: { $regex: pattern, $options: "i" } }] }, { projection: { kerb: 1 } }).limit(12).toArray(),
+    discoveryEligibilityQuery(viewerRecord) {
+        const identity = viewerRecord?._id;
+        const blockedKerbs = Array.isArray(viewerRecord?.blocked) ? viewerRecord.blocked : [];
+        const blockedIds = Array.isArray(viewerRecord?.blockedUserIds) ? viewerRecord.blockedUserIds : [];
+        return { $and: [
+            { publicDiscoveryEnabled: { $ne: false } },
+            { moderationStatus: { $nin: ["suspended", "permanently_suspended", "deactivated", "deleted"] } },
+            { deletedAt: null }, { deactivatedAt: null },
+            ...(identity ? [{ _id: { $ne: identity } }, { blockedUserIds: { $ne: identity } }] : []),
+            ...(blockedIds.length ? [{ _id: { $nin: blockedIds } }] : []),
+            ...(blockedKerbs.length ? [{ kerb: { $nin: blockedKerbs } }] : []),
+            ...(actorKerb(viewerRecord) ? [{ blocked: { $ne: actorKerb(viewerRecord) } }] : []),
+        ] };
+    }
+
+    async searchUsers(query, viewer, { page = 1, limit = 10 } = {}) {
+        const normalized = normalizeSearchQuery(query);
+        if (normalized.length < 2) return { users: [], page: 1, hasMore: false };
+        const identity = actorIdentity(viewer);
+        const viewerRecord = await this.users.findOne(schemas.objectId(identity.userId) ? { _id: new ObjectId(identity.userId) } : { kerb: identity.kerb }, { projection: { kerb: 1, blocked: 1, blockedUserIds: 1 } });
+        if (!viewerRecord) return { users: [], page: 1, hasMore: false };
+        const safePage = Math.max(1, Math.min(20, Number.isInteger(page) ? page : 1));
+        const safeLimit = Math.max(1, Math.min(20, Number.isInteger(limit) ? limit : 10));
+        const terms = normalized.split(" ").filter(term => term.length >= 2);
+        const match = [{ kerbSearch: { $regex: `^${escapeRegex(normalized)}` } }, ...(terms.length ? [{ namePrefixes: { $in: terms } }] : [])];
+        const eligibility = this.discoveryEligibilityQuery(viewerRecord);
+        const projection = { kerb: 1, name: 1, pfp: 1, kerbSearch: 1, moderationStatus: 1, deletedAt: 1, deactivatedAt: 1, blocked: 1, blockedUserIds: 1, publicDiscoveryEnabled: 1 };
+        const [exact, matchingCandidates] = await Promise.all([
+            this.users.findOne({ $and: [eligibility, { kerbSearch: normalized }] }, { projection }),
+            this.users.find({ $and: [eligibility, { $or: match }] }, { projection }).limit(201).toArray(),
         ]);
-        const blocked = new Set(viewerUser?.blocked ?? []);
-        const eligible = [];
-        for (const user of users) {
-            const isSelf = String(viewerUser?._id ?? "") === String(user._id);
-            if (isSelf || blocked.has(user.kerb) || (viewer && await this.isBlockedEitherWay(viewer, { userId: String(user._id), kerb: user.kerb }))) continue;
-            eligible.push(user);
-        }
-        return Promise.all(eligible.map(user => this.getUserMetrics(user.kerb).then(metrics => ({ kerb: metrics.kerb, name: metrics.name, rating: metrics.rating, reviewCount: metrics.reviewCount, completedQuests: metrics.completedQuests, identityVerificationStatus: metrics.identityVerificationStatus }))));
+        const pool = matchingCandidates.filter(candidate => isEligibleForDiscovery(candidate, viewerRecord) && (!exact || String(candidate._id) !== String(exact._id)));
+        pool.sort((left, right) => Number(!left.kerbSearch?.startsWith(normalized)) - Number(!right.kerbSearch?.startsWith(normalized)) || (left.name ?? "").localeCompare(right.name ?? "") || left.kerb.localeCompare(right.kerb));
+        const candidates = prioritizeExactUsername([...(exact && isEligibleForDiscovery(exact, viewerRecord) ? [exact] : []), ...pool], normalized).slice(0, 200);
+        const start = (safePage - 1) * safeLimit;
+        const pageCandidates = candidates.slice(start, start + safeLimit);
+        const hasMore = safePage < 20 && candidates.length > start + safeLimit;
+        const users = await Promise.all(pageCandidates.map(async user => {
+            const profile = await this.getUserMetrics(user.kerb);
+            if (!profile) return null;
+            return { kerb: profile.kerb, name: profile.name, pfp: profile.pfp, rating: profile.rating, reviewCount: profile.reviewCount, completedQuests: profile.completedQuests, identityVerificationStatus: profile.identityVerificationStatus };
+        }));
+        return { users: users.filter(Boolean), page: safePage, hasMore };
     }
 
     async getLeaderboard(viewer) {
@@ -1166,38 +1492,103 @@ class DBController {
 
     async getRecommendations(viewer) {
         const identity = actorIdentity(viewer);
-        const hasId = schemas.objectId(identity.userId);
-        const [viewerRecord, rankedProfiles, quests] = await Promise.all([
-            this.users.findOne(hasId ? { _id: new ObjectId(identity.userId) } : { kerb: identity.kerb }, { projection: { blocked: 1, blockedUserIds: 1 } }),
-            this.getLeaderboard(viewer),
-            this.requests.find({ $and: [{ $or: [...(hasId ? [{ requesterId: new ObjectId(identity.userId) }] : []), ...(identity.kerb ? [{ requester: identity.kerb }] : [])] }, { helper: { $type: "string" }, deletedAt: null }] }).sort({ acceptedAt: -1 }).toArray(),
+        const viewerId = schemas.objectId(identity.userId) ? new ObjectId(identity.userId) : null;
+        const viewerRecord = await this.users.findOne(viewerId ? { _id: viewerId } : { kerb: identity.kerb }, { projection: { kerb: 1, blocked: 1, blockedUserIds: 1, interests: 1, campusRegion: 1, personalizedRecommendationsEnabled: 1 } });
+        if (!viewerRecord) return { recommendations: [] };
+        const candidates = (await this.users.find(this.discoveryEligibilityQuery(viewerRecord), { projection: { kerb: 1, name: 1, pfp: 1, interests: 1, campusRegion: 1, createdAt: 1, lastActiveAt: 1, moderationStatus: 1, deletedAt: 1, deactivatedAt: 1, blocked: 1, blockedUserIds: 1, publicDiscoveryEnabled: 1 } }).sort({ lastActiveAt: -1, createdAt: -1 }).limit(40).toArray()).filter(candidate => isEligibleForDiscovery(candidate, viewerRecord));
+        if (!candidates.length) return { recommendations: [] };
+        const candidateKerbs = candidates.map(candidate => candidate.kerb);
+        const historyFilter = { $or: [...(viewerId ? [{ requesterId: viewerId }, { helperId: viewerId }] : []), ...(identity.kerb ? [{ requester: identity.kerb }, { helper: identity.kerb }] : [])] };
+        const [viewerQuests, communityQuests, successfulInteractions, metrics, exposures] = await Promise.all([
+            this.requests.find({ ...historyFilter, deletedAt: null }, { projection: { category: 1, status: 1 } }).limit(250).toArray(),
+            this.requests.find({ deletedAt: null, $or: [{ requester: { $in: candidateKerbs } }, { helper: { $in: candidateKerbs } }] }, { projection: { requester: 1, helper: 1, category: 1, status: 1, paymentConfirmedAt: 1 } }).sort({ createdAt: -1 }).limit(500).toArray(),
+            this.requests.find({ deletedAt: null, status: "completed", paymentConfirmedAt: { $type: "date" }, $or: [{ requester: identity.kerb, helper: { $in: candidateKerbs } }, { helper: identity.kerb, requester: { $in: candidateKerbs } }] }, { projection: { requester: 1, helper: 1 } }).limit(250).toArray(),
+            Promise.all(candidates.slice(0, 30).map(candidate => this.getUserMetrics(candidate.kerb))),
+            this.recommendationImpressions.find({ viewerId, shownAt: { $gte: new Date(Date.now() - 7 * 86400000) } }, { projection: { candidateId: 1 } }).toArray(),
         ]);
-        const blocked = new Set(viewerRecord?.blocked ?? []);
-        const allowed = async kerb => !blocked.has(kerb) && !await this.isBlockedEitherWay(viewer, kerb);
-        const pastStatuses = new Set(["completed", "cancelled"]);
-        const pastAcceptors = [];
-        const seen = new Set();
-        for (const quest of quests) {
-            const kerb = quest.helper;
-            if (!pastStatuses.has(normalizeQuestStatus(quest.status)) || seen.has(kerb) || !await allowed(kerb)) continue;
-            seen.add(kerb);
-            const profile = await this.getUserMetrics(kerb);
-            if (profile) pastAcceptors.push({
-                kerb, name: profile.name, rating: profile.rating, reviewCount: profile.reviewCount,
-                completedQuests: profile.completedQuests, identityVerificationStatus: profile.identityVerificationStatus,
-                lastAcceptedAt: quest.acceptedAt ?? quest.createdAt ?? null,
-                lastQuestTitle: quest.title ?? quest.description,
-            });
+        const metricByKerb = new Map(metrics.filter(Boolean).map(metric => [metric.kerb, metric]));
+        const recentlyShown = new Set(exposures.map(entry => String(entry.candidateId)));
+        const viewerCategories = [...new Set(viewerQuests.map(quest => quest.category).filter(Boolean))];
+        const scored = candidates.filter(candidate => metricByKerb.has(candidate.kerb)).map(candidate => {
+            const candidateQuests = communityQuests.filter(quest => quest.requester === candidate.kerb || quest.helper === candidate.kerb);
+            const candidateCategories = [...new Set(candidateQuests.map(quest => quest.category).filter(Boolean))];
+            const interacted = successfulInteractions.some(quest => quest.requester === identity.kerb && quest.helper === candidate.kerb || quest.helper === identity.kerb && quest.requester === candidate.kerb);
+            const profile = metricByKerb.get(candidate.kerb);
+            const recommendation = viewerRecord.personalizedRecommendationsEnabled === false ? { score: 0, reasons: [] } : scoreRecommendation(viewerRecord, { ...candidate, rating: profile.rating, reviewCount: profile.reviewCount }, { viewerCategories, candidateCategories, interacted });
+            return { profile, candidate, ...recommendation, category: candidateCategories[0] ?? "", exposurePenalty: recentlyShown.has(String(candidate._id)) ? 0.15 : 0 };
+        });
+        scored.sort((a, b) => (b.score - b.exposurePenalty) - (a.score - a.exposurePenalty) || new Date(b.candidate.lastActiveAt ?? b.candidate.createdAt ?? 0) - new Date(a.candidate.lastActiveAt ?? a.candidate.createdAt ?? 0) || a.profile.kerb.localeCompare(b.profile.kerb));
+        const selected = [];
+        const seenCategories = new Set();
+        for (const item of scored) {
+            if (selected.length >= 5) break;
+            if (item.category && seenCategories.has(item.category) && scored.some(other => !selected.includes(other) && other.category && !seenCategories.has(other.category))) continue;
+            selected.push(item); if (item.category) seenCategories.add(item.category);
         }
-        const pastKerbs = new Set(pastAcceptors.map(user => user.kerb));
-        const recommendations = [];
-        const candidates = rankedProfiles.slice().sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1) || b.completedQuests - a.completedQuests || b.reviewCount - a.reviewCount);
-        for (const profile of candidates) {
-            if (recommendations.length >= 8) break;
-            if (pastKerbs.has(profile.kerb) || !await allowed(profile.kerb)) continue;
-            recommendations.push({ ...profile, identityVerificationStatus: profile.identityVerificationStatus ?? "unverified" });
+        for (const item of scored) if (selected.length < 5 && !selected.includes(item)) selected.push(item);
+        if (selected.length) {
+            const now = new Date();
+            await this.recommendationImpressions.bulkWrite(selected.map(({ candidate }) => ({ updateOne: { filter: { viewerId, candidateId: candidate._id }, update: { $set: { shownAt: now, expiresAt: new Date(now.getTime() + 30 * 86400000) }, $setOnInsert: { createdAt: now } }, upsert: true } })), { ordered: false });
         }
-        return { recommendations, pastAcceptors };
+        return { recommendations: selected.map(({ profile, candidate, reasons }) => ({ kerb: profile.kerb, name: profile.name, pfp: profile.pfp, rating: profile.rating, reviewCount: profile.reviewCount, completedQuests: profile.completedQuests, explanation: reasons[0] ?? "" })) };
+    }
+
+    async saveRecentUserSearch(actor, targetKerb) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId) || typeof targetKerb !== "string") return false;
+        const viewerId = new ObjectId(identity.userId);
+        const viewer = await this.users.findOne({ _id: viewerId }, { projection: { kerb: 1, blocked: 1, blockedUserIds: 1 } });
+        const target = await this.users.findOne({ kerb: targetKerb, ...this.discoveryEligibilityQuery(viewer) }, { projection: { _id: 1, kerb: 1 } });
+        if (!viewer || !target || await this.isBlockedEitherWay(viewer, target)) return false;
+        const selectedAt = new Date();
+        await this.recentUserSearches.updateOne({ viewerId, targetKerb }, { $set: { targetId: target._id, selectedAt, expiresAt: new Date(selectedAt.getTime() + 30 * 86400000) } }, { upsert: true });
+        const oldEntries = await this.recentUserSearches.find({ viewerId }).sort({ selectedAt: -1 }).skip(5).project({ _id: 1 }).toArray();
+        if (oldEntries.length) await this.recentUserSearches.deleteMany({ viewerId, _id: { $in: oldEntries.map(entry => entry._id) } });
+        return true;
+    }
+
+    async getRecentUserSearches(actor) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId)) return [];
+        const viewerId = new ObjectId(identity.userId);
+        const viewer = await this.users.findOne({ _id: viewerId }, { projection: { kerb: 1, blocked: 1, blockedUserIds: 1 } });
+        if (!viewer) return [];
+        const history = await this.recentUserSearches.find({ viewerId }).sort({ selectedAt: -1 }).limit(5).toArray();
+        const users = await Promise.all(history.map(async entry => {
+            const target = await this.users.findOne({ kerb: entry.targetKerb, ...this.discoveryEligibilityQuery(viewer) }, { projection: { kerb: 1, name: 1 } });
+            if (!target || await this.isBlockedEitherWay(viewer, target)) return null;
+            const metric = await this.getUserMetrics(target.kerb);
+            return metric ? { kerb: metric.kerb, name: metric.name, pfp: metric.pfp, rating: metric.rating, reviewCount: metric.reviewCount, explanation: "" } : null;
+        }));
+        return users.filter(Boolean);
+    }
+
+    async removeRecentUserSearch(actor, targetKerb) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId)) return false;
+        await this.recentUserSearches.deleteOne({ viewerId: new ObjectId(identity.userId), targetKerb });
+        return true;
+    }
+
+    async clearRecentUserSearches(actor) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId)) return false;
+        await this.recentUserSearches.deleteMany({ viewerId: new ObjectId(identity.userId) });
+        return true;
+    }
+
+    async updateDiscoveryPreferences(actor, { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled }) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId) || !Array.isArray(interests) || interests.length > 10 || interests.some(item => !INTERESTS.includes(item)) || !(campusRegion === null || CAMPUS_REGIONS.includes(campusRegion)) || typeof personalizedRecommendationsEnabled !== "boolean" || typeof publicDiscoveryEnabled !== "boolean") return false;
+        const result = await this.users.updateOne({ _id: new ObjectId(identity.userId) }, { $set: { interests: [...new Set(interests)], campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled, discoveryUpdatedAt: new Date() } });
+        return result.matchedCount === 1;
+    }
+
+    async getDiscoveryPreferences(actor) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId)) return null;
+        const user = await this.users.findOne({ _id: new ObjectId(identity.userId) }, { projection: { interests: 1, campusRegion: 1, personalizedRecommendationsEnabled: 1, publicDiscoveryEnabled: 1 } });
+        return user ? { interests: user.interests ?? [], campusRegion: user.campusRegion ?? null, personalizedRecommendationsEnabled: user.personalizedRecommendationsEnabled !== false, publicDiscoveryEnabled: user.publicDiscoveryEnabled !== false } : null;
     }
 
     static get REVIEW_TAGS() { return REVIEW_TAGS; }

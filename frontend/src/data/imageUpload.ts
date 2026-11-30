@@ -7,7 +7,7 @@ const allowedTypes = new Map([
   ["image/webp", [".webp"]],
 ]);
 
-export async function uploadImage(file: File, purpose: "quest" | "completion" | "message"): Promise<UploadedImage> {
+export async function uploadImage(file: File, purpose: "quest" | "completion" | "message" | "profile"): Promise<UploadedImage> {
   const extensions = allowedTypes.get(file.type);
   const name = file.name.toLowerCase();
   if (!extensions || !extensions.some(extension => name.endsWith(extension)) || /\.[^.]+\.(?:jpg|jpeg|png|webp)$/i.test(name)) {

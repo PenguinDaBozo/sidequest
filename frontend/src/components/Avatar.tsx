@@ -1,11 +1,11 @@
-export default function Avatar({ initials, large = false }: { initials: string; large?: boolean }) {
+export default function Avatar({ initials, large = false, imageUrl }: { initials: string; large?: boolean; imageUrl?: string | null }) {
   return (
     <span
-      className={`grid shrink-0 place-items-center rounded-full bg-[#BED8D4] font-bold text-[#174F72] ${
-        large ? "h-20 w-20 text-xl" : "h-10 w-10 text-sm"
+      className={`grid shrink-0 place-items-center overflow-hidden rounded-full bg-[#BED8D4] font-bold text-[#174F72] ${
+        large ? "h-28 w-28 text-3xl sm:h-36 sm:w-36 sm:text-4xl" : "h-10 w-10 text-sm"
       }`}
     >
-      {initials}
+      {imageUrl ? <img src={imageUrl} alt="" className="h-full w-full object-cover" /> : initials}
     </span>
   );
 }

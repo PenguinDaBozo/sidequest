@@ -166,8 +166,8 @@ export default function SignIn() {
       <footer className="landing-footer">
         <nav aria-label="Footer" className="landing-footer-links">
           <a href="#terms">Terms of condition</a><span aria-hidden="true">·</span>
-          <a href="#help">Help</a><span aria-hidden="true">·</span>
-          <a href="#faq">FAQ</a>
+          <a href="/?page=help">Help</a><span aria-hidden="true">·</span>
+          <a href="/?page=faq">FAQ</a>
         </nav>
       </footer>
     </main>

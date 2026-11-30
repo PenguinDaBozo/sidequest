@@ -12,6 +12,7 @@ import AdminPage from "./pages/AdminPage";
 import UserLookupPage from "./pages/UserLookupPage";
 import RequestsPage from "./pages/RequestsPage";
 import SettingsPage from "./pages/SettingsPage";
+import SupportPage from "./pages/SupportPage";
 import Icon from "./components/Icon";
 import Logo from "./components/Logo";
 import Avatar from "./components/Avatar";
@@ -19,12 +20,13 @@ import ChatPopup from "./components/ChatPopup";
 import FeedbackDialog from "./components/FeedbackDialog";
 // import { mapRequests } from "./data/requests";
 import type { Request } from "./data/requests";
+import { deliveryFields, type DeliveryFields } from "./data/requests";
 import { useAuth } from "./AuthContext";
 
-type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings";
-type UserSuggestion = { kerb: string; name: string; rating: number | null };
+type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq";
+type UserSuggestion = { kerb: string; name: string; pfp?: string | null; rating: number | null };
 type Coordinates = { lat: number; lng: number } | null;
-const PAGE_NAMES = new Set<Page>(["map", "requests", "active", "profile", "my-quests", "admin", "users", "wallet", "settings"]);
+const PAGE_NAMES = new Set<Page>(["map", "requests", "active", "profile", "my-quests", "admin", "users", "wallet", "settings", "help", "faq"]);
 
 function selectedDropoffCoordinates(): Coordinates {
   try {
@@ -71,6 +73,7 @@ export default function App() {
   const [userSuggestions, setUserSuggestions] = useState<UserSuggestion[]>([]);
   const [userSuggestionsOpen, setUserSuggestionsOpen] = useState(false);
   const [userSuggestionsLoading, setUserSuggestionsLoading] = useState(false);
+  const [userSuggestionIndex, setUserSuggestionIndex] = useState(-1);
   const [stage, setStage] = useState<1 | 2 | 3>(1);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatRequestId, setChatRequestId] = useState("");
@@ -84,9 +87,10 @@ export default function App() {
   const menuRef = useDismissible<HTMLElement>(menuOpen, () => setMenuOpen(false), "global-popover", [menuTriggerRef]);
   const userSearchRef = useDismissible<HTMLFormElement>(userSuggestionsOpen, () => setUserSuggestionsOpen(false), "global-popover");
   const notificationPanelRef = useDismissible<HTMLElement>(notificationOpen, () => setNotificationOpen(false), "global-popover", [notificationTriggerRef]);
-  const selectedRequest = requests.find((request) => String(request.id) === String(selectedRequestId))
-    ?? (page === "active" ? routeRequest : null)
+  const selectedRequest = (page === "active" && String(routeRequest?.id) === String(selectedRequestId) ? routeRequest : null)
+    ?? requests.find((request) => String(request.id) === String(selectedRequestId))
     ?? (page === "active" ? undefined : requests[0]);
+  const compactQuestHeader = page === "active" && Boolean(selectedRequest);
 
   useEffect(() => {
     if (!isLoggedIn) { setIsAdmin(false); return; }
@@ -106,14 +110,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (page !== "active" || !selectedRequestId || requests.some(request => String(request.id) === String(selectedRequestId))) { setRouteRequest(null); setRouteRequestLoading(false); return; }
+    if (!isLoggedIn || page !== "active" || !selectedRequestId) { setRouteRequest(null); setRouteRequestLoading(false); return; }
     const controller = new AbortController();
-    setRouteRequest(null);
     setRouteRequestLoading(true);
-    apiFetch(`/api/quests/${encodeURIComponent(String(selectedRequestId))}`, { signal: controller.signal })
-      .then(async response => { const result = await response.json().catch(() => null); if (!response.ok) throw new Error(result?.msg ?? "Quest not found."); return result.data; })
+    let inFlight = false;
+    const refresh = () => {
+      if (inFlight) return;
+      inFlight = true;
+      void apiFetch(`/api/quests/${encodeURIComponent(String(selectedRequestId))}`, { signal: controller.signal, cache: "no-store" })
+      .then(async response => {
+        if (response.status === 404 && !controller.signal.aborted) {
+          setRouteRequest(null);
+          setRequests(current => current.filter(request => String(request.id) !== String(selectedRequestId)));
+        }
+        return response.ok ? (await response.json()).data : null;
+      })
       .then(raw => {
-        if (controller.signal.aborted) return;
+        if (!raw || controller.signal.aborted) return;
         const cents = Number.isSafeInteger(raw.rewardCents) ? raw.rewardCents : Math.round(Number(raw.pay) * 100);
         setRouteRequest({
           id: raw._id, title: raw.title ?? raw.description, description: raw.description, category: raw.category ?? "Uncategorized",
@@ -122,14 +135,19 @@ export default function App() {
           poster: raw.requesterName ?? raw.requester ?? "Unknown user", start: raw.start ?? null, end: raw.end ?? null, pickup: raw.pickup ?? null, dropoff: raw.dropoff ?? null, pickupLocation: raw.pickupLocation ?? null, dropoffLocation: raw.dropoffLocation ?? null,
           createdAt: raw.createdAt ?? null, expiresAt: raw.expiresAt ?? null, expired: Boolean(raw.expired), expirationGraceUntil: raw.expirationGraceUntil ?? null, lastCancellation: raw.lastCancellation ?? null, imageUrl: raw.imageUrl ?? null,
           status: raw.status, questStage: raw.questStage, helper: raw.helper ?? null, requester: raw.requester ?? null, acceptedAt: raw.acceptedAt ?? null,
-          agreementSnapshot: raw.agreementSnapshot, completionSubmission: raw.completionSubmission, requesterApprovedAt: raw.requesterApprovedAt ?? null,
+          agreementSnapshot: raw.agreementSnapshot, completionSubmission: raw.completionSubmission, completionReceipt: raw.completionReceipt, requesterApprovedAt: raw.requesterApprovedAt ?? null,
+          helperLocation: raw.helperLocation ?? null, locationSharingEnabled: raw.locationSharingEnabled,
           paymentSentAt: raw.paymentSentAt ?? null, paymentConfirmedAt: raw.paymentConfirmedAt ?? null, progressHistory: raw.progressHistory ?? raw.statusHistory ?? [],
+          ...deliveryFields(raw),
         });
       })
-      .catch(() => { if (!controller.signal.aborted) setRouteRequest(null); })
-      .finally(() => { if (!controller.signal.aborted) setRouteRequestLoading(false); });
-    return () => controller.abort();
-  }, [page, selectedRequestId, requests]);
+      .catch(() => {})
+      .finally(() => { inFlight = false; if (!controller.signal.aborted) setRouteRequestLoading(false); });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 8_000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [isLoggedIn, page, selectedRequestId, requestsVersion]);
 
   useEffect(() => {
     const search = userSearchQuery.trim();
@@ -139,9 +157,9 @@ export default function App() {
     const timer = window.setTimeout(() => {
       apiFetch(`/api/users/search?q=${encodeURIComponent(search)}`, { signal: controller.signal })
         .then(async response => response.ok ? response.json() : null)
-        .then(result => { if (!controller.signal.aborted) { setUserSuggestions(result?.data ?? []); setUserSuggestionsLoading(false); } })
+        .then(result => { if (!controller.signal.aborted) { setUserSuggestions(result?.data?.users ?? []); setUserSuggestionsLoading(false); } })
         .catch(() => { if (!controller.signal.aborted) { setUserSuggestions([]); setUserSuggestionsLoading(false); } });
-    }, 220);
+    }, 300);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [userSearchQuery]);
 
@@ -166,7 +184,7 @@ export default function App() {
 
       const result = await response.json();
 
-      type DatabaseRequest = {
+      type DatabaseRequest = DeliveryFields & {
         _id: string;
         title?: string;
         description: string;
@@ -248,6 +266,7 @@ export default function App() {
           paymentSentAt: request.paymentSentAt ?? null,
           paymentConfirmedAt: request.paymentConfirmedAt ?? null,
           progressHistory: request.progressHistory ?? request.statusHistory ?? [],
+          ...deliveryFields(request),
         })
       );
 
@@ -336,11 +355,16 @@ export default function App() {
   if (checkingSession) {
     return <main className="sign-in"><div className="sign-in-brand"><Logo /></div><p className="sign-in-loading" role="status">Loading SideQuest…</p></main>;
   }
-  if (!isLoggedIn) return <SignIn />;
+  if (!isLoggedIn) {
+    if (page === "help" || page === "faq") {
+      return <SupportPage page={page} onNavigate={navigate} />;
+    }
+    return <SignIn />;
+  }
 
   return (
     <div className="min-h-screen bg-[#F7F9F9] text-[#102A3A]">
-      <header className="relative z-50 h-16 border-b border-[#BED8D4] bg-[#F7F9F9]">
+      <header className={`relative z-50 h-16 border-b ${compactQuestHeader ? "hidden border-neutral-200 bg-white lg:block" : "border-[#BED8D4] bg-[#F7F9F9]"}`}>
         <div className="flex h-full items-center gap-4 px-4 sm:px-6">
           <button
             ref={menuTriggerRef}
@@ -351,15 +375,15 @@ export default function App() {
             <Icon name="menu" size={21} />
           </button>
           <button type="button" onClick={() => navigate("map")} aria-label="SideQuest home" className="shrink-0 rounded text-[18px] font-black tracking-[-0.8px] text-[#102A3A] hover:text-[#08679e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">sidequest</button>
-          <button onClick={() => setDropoffOpen(true)}
+          {!compactQuestHeader && <button onClick={() => setDropoffOpen(true)}
             className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-2 py-2 text-sm font-semibold text-[#102A3A] hover:bg-[#BED8D4]/30 sm:flex"
             aria-label="Choose drop-off address">
             <Icon name="location" size={19} />
             <span className="max-w-[180px] truncate">{dropoffAddress}</span>
             <Icon name="chevron" size={15} />
-          </button>
+          </button>}
 
-          <form
+          {compactQuestHeader ? <div className="flex-1" /> : <form
             ref={userSearchRef}
             className="relative flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-[#BED8D4] bg-white px-4 focus-within:border-[#2081C3]"
             onSubmit={(event) => { event.preventDefault(); if (userSearchQuery.trim().length >= 2) { setUserProfileKerb(""); setUserSuggestionsOpen(false); setUserSearchVersion(version => version + 1); navigate("users"); } }}
@@ -372,7 +396,15 @@ export default function App() {
               id="user-search"
               value={userSearchQuery}
               onFocus={() => setUserSuggestionsOpen(true)}
-              onChange={(event) => { setUserSearchQuery(event.target.value); setUserSuggestionsOpen(true); }}
+              onChange={(event) => { setUserSearchQuery(event.target.value); setUserSuggestionIndex(-1); setUserSuggestionsOpen(true); }}
+              onKeyDown={event => {
+                if (event.key === "ArrowDown" && userSuggestions.length) { event.preventDefault(); setUserSuggestionIndex(index => (index + 1) % userSuggestions.length); setUserSuggestionsOpen(true); }
+                else if (event.key === "ArrowUp" && userSuggestions.length) { event.preventDefault(); setUserSuggestionIndex(index => index <= 0 ? userSuggestions.length - 1 : index - 1); setUserSuggestionsOpen(true); }
+                else if (event.key === "Enter" && userSuggestionsOpen && userSuggestionIndex >= 0 && userSuggestions[userSuggestionIndex]) {
+                  event.preventDefault();
+                  const user = userSuggestions[userSuggestionIndex]; setUserSearchQuery(user.kerb); setUserProfileKerb(user.kerb); setUserSuggestionsOpen(false); void apiFetch("/api/users/recent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kerb: user.kerb }) }); navigate("users");
+                } else if (event.key === "Escape") setUserSuggestionsOpen(false);
+              }}
               aria-autocomplete="list"
               aria-expanded={userSuggestionsOpen && userSuggestions.length > 0}
               aria-controls="user-search-suggestions"
@@ -380,18 +412,20 @@ export default function App() {
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
             />
             {userSuggestionsOpen && userSearchQuery.trim().length >= 2 && <div id="user-search-suggestions" role="listbox" aria-label="Matching user profiles" className="absolute left-0 right-0 top-full z-[100] overflow-hidden rounded-b-xl rounded-t-none border border-[#BED8D4] bg-white py-1 shadow-xl">
-              {userSuggestions.length ? userSuggestions.map(user => <button key={user.kerb} type="button" role="option" aria-selected="false" onClick={() => {
+              {userSuggestions.length ? userSuggestions.map((user, index) => <button key={user.kerb} type="button" role="option" aria-selected={index === userSuggestionIndex} onClick={() => {
                 setUserSearchQuery(user.kerb);
                 setUserProfileKerb(user.kerb);
                 setUserSuggestionsOpen(false);
+                setUserSuggestionIndex(-1);
+                void apiFetch("/api/users/recent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kerb: user.kerb }) });
                 navigate("users");
               }} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[#EAF3F2]">
-                <Avatar initials={user.name.slice(0, 1).toUpperCase()} />
+                <Avatar initials={user.name.slice(0, 1).toUpperCase()} imageUrl={user.pfp} />
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[#102A3A]">{user.name}</span><span className="block truncate text-xs text-slate-500">{user.kerb}</span></span>
                 {user.rating != null && <span className="shrink-0 text-xs text-slate-500">★ {user.rating.toFixed(1)}</span>}
               </button>) : <p className="px-4 py-3 text-sm text-slate-500">{userSuggestionsLoading ? "Searching profiles…" : "No matching profiles."}</p>}
             </div>}
-          </form>
+          </form>}
 
           <button ref={notificationTriggerRef} onClick={() => { const nextOpen = !notificationOpen; setNotificationOpen(nextOpen); if (nextOpen) setChatOpen(false); }} className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md text-slate-600 transition hover:bg-[#BED8D4]/30" aria-label="Notifications" aria-expanded={notificationOpen}>
             <Icon name="bell" size={19} />
@@ -410,7 +444,7 @@ export default function App() {
             <Icon name={chatOpen ? "x" : "chat"} size={20} />
             {chatUnread && <span aria-label="Unread messages" className="absolute right-1 top-1 h-3 w-3 rounded-full border-2 border-[#F7F9F9] bg-red-500" />}
           </button>
-          {(
+          {!compactQuestHeader && (
             <button onClick={() => setPostingRequest(true)} aria-label="Post a quest"
               className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[#08679e] px-3 py-2 text-sm font-bold text-white hover:bg-[#075785]">
               <span className="hidden min-[390px]:inline">+ Post a quest</span>
@@ -446,7 +480,7 @@ export default function App() {
         className={`fixed inset-y-0 left-0 z-[80] w-[300px] max-w-[86vw] border-r border-[#BED8D4] bg-[#F7F9F9] transition-transform duration-200 ${
           menuOpen ? "translate-x-0" : "-translate-x-full"
         }`}
-        aria-hidden={!menuOpen}
+        inert={!menuOpen}
       >
         <div className="flex min-h-16 items-center px-5 pt-4">
           <button onClick={() => { setUserProfileKerb(userKerb); setUserSearchQuery(""); navigate("users"); }} className="flex items-center gap-3 text-left">
@@ -454,7 +488,7 @@ export default function App() {
             <span className="ml-2"><span className="block font-bold">{userName || "Your profile"}</span><span className="text-xs font-medium text-[#2081C3]">Manage account</span></span>
           </button>
         </div>
-        <div className="flex h-[calc(100%-80px)] flex-col overflow-hidden px-4 pb-[5px] pt-5">
+        <div className="flex h-[calc(100%-80px)] flex-col overflow-y-auto px-4 pb-[5px] pt-5">
           {[
             { label: "Quests", icon: "location" as const, target: "requests" as const },
             { label: "Map", icon: "location" as const, target: "map" as const },
@@ -477,10 +511,6 @@ export default function App() {
                   unreadMessages.forEach(notification => { void apiFetch(`/api/notifications/${notification._id}/read`, { method: "PATCH" }); });
                   if (unreadMessages.length) setNotifications(current => current.map(notification => notification.type === "message" ? { ...notification, readAt: new Date().toISOString() } : notification));
                 } else if (item.target) navigate(item.target);
-                else {
-                  setMenuOpen(false);
-                  window.alert("FAQ and support are coming soon.");
-                }
               }}
               className={`mt-1 flex w-full items-center gap-3 rounded-md px-3 py-3 text-sm font-semibold transition ${
                 page === item.target || (item.target === "settings" && page === "wallet")
@@ -505,9 +535,9 @@ export default function App() {
               Sign out
             </button>
             <div className="flex flex-wrap items-center gap-1 border-t border-[#BED8D4] pt-2">
-              <button onClick={() => { setMenuOpen(false); window.alert("Help and support is coming soon."); }} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">Help</button>
+              <button type="button" onClick={() => navigate("help")} aria-current={page === "help" ? "page" : undefined} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-600 hover:bg-[#BED8D4]/25 aria-[current=page]:bg-[#BED8D4]/45 aria-[current=page]:text-[#08679e]">Help</button>
               <span aria-hidden="true" className="text-slate-400">·</span>
-              <button onClick={() => { setMenuOpen(false); window.alert("FAQ and support are coming soon."); }} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">FAQ</button>
+              <button type="button" onClick={() => navigate("faq")} aria-current={page === "faq" ? "page" : undefined} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-600 hover:bg-[#BED8D4]/25 aria-[current=page]:bg-[#BED8D4]/45 aria-[current=page]:text-[#08679e]">FAQ</button>
               <span aria-hidden="true" className="text-slate-400">·</span>
               <button onClick={() => { setMenuOpen(false); setFeedbackOpen(true); }} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">Feedback</button>
             </div>
@@ -529,32 +559,16 @@ export default function App() {
       requests={requests}
       query={query}
       selectedRequestId={selectedRequestId}
-      currentKerb={userKerb}
       setSelectedRequestId={setSelectedRequestId}
-      onAccept={async () => {
-        const response = await apiFetch("/api/connect-request", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ _id: String(selectedRequestId || selectedRequest?.id || "") }),
-        });
-        if (!response.ok) {
-          const result = await response.json().catch(() => null);
-          window.alert(result?.msg ?? "Could not accept this quest.");
-          return;
-        }
-        setRequests(current => current.map(request => request.id === (selectedRequestId || selectedRequest?.id)
-          ? { ...request, status: "in_progress", helper: userKerb, acceptedAt: new Date().toISOString() }
-          : request));
-        setRequestsVersion(version => version + 1);
-        setStage(1);
-        navigate("active");
-      }}
+      onViewQuest={navigateQuest}
     />
   </>
 )}
 
-{page === "requests" && <RequestsPage requests={requests} query={query} currentLocation={dropoffCoordinates} onViewOnMap={navigateQuest} />}
+{page === "requests" && <RequestsPage requests={requests} query={query} currentLocation={dropoffCoordinates} onViewQuest={navigateQuest} />}
 
 {(page === "wallet" || page === "settings") && <SettingsPage key={page} initialTab={page === "wallet" ? "payment" : "personalization"} />}
+{(page === "help" || page === "faq") && <SupportPage page={page} onNavigate={navigate} onFeedback={() => setFeedbackOpen(true)} />}
 
 {page === "active" && !selectedRequest && <main role={routeRequestLoading ? "status" : "alert"} className="mx-auto max-w-4xl px-5 py-16 text-center text-slate-600">{routeRequestLoading ? "Loading quest details…" : "Quest not found or no longer available."}</main>}
 {page === "active" && selectedRequest && (
@@ -585,7 +599,7 @@ export default function App() {
 {page === "my-quests" && <MyQuestsPage refreshKey={requestsVersion} editQuestId={questToEditId} onEditOpened={() => setQuestToEditId("")} onPostQuest={() => setPostingRequest(true)} onChanged={() => setRequestsVersion(version => version + 1)} onViewQuest={navigateQuest} />}
 {page === "profile" && <ProfilePage />}
       {page === "admin" && isAdmin && <AdminPage />}
-{page === "users" && <UserLookupPage initialQuery={userSearchQuery} searchVersion={userSearchVersion} initialProfileKerb={userProfileKerb} />}
+{page === "users" && <UserLookupPage key={`${userSearchVersion}-${userProfileKerb}`} initialQuery={userSearchQuery} searchVersion={userSearchVersion} initialProfileKerb={userProfileKerb} currentKerb={userKerb} onNameChange={setUserName} />}
       <ChatPopup request={requests.find(request => String(request.id) === chatRequestId) ?? (String(routeRequest?.id) === chatRequestId ? routeRequest ?? undefined : undefined)} currentKerb={userKerb} open={chatOpen} onClose={() => setChatOpen(false)} onUnreadChange={setChatUnread} triggerRef={chatTriggerRef} />
 
     </div>

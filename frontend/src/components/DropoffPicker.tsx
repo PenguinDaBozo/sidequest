@@ -85,7 +85,7 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
     const map = L.map(preview.current, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false }).setView([detail.lat, detail.lng], 18);
     L.tileLayer(MAP_TILE_URL, MAP_TILE_OPTIONS).addTo(map);
     L.circleMarker([detail.lat, detail.lng], { radius: 8, color: "white", weight: 3, fillColor: "#08679e", fillOpacity: 1 }).addTo(map);
-    return () => { map.remove(); };
+    return () => { map.stop(); map.remove(); };
   }, [detail]);
 
   function persist(next: SavedAddress[]) {

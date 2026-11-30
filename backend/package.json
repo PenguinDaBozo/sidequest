@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "node api.js",
     "start": "node api.js",
-    "test": "node --test quest-lifecycle.test.js image-upload.test.js review-policy.test.js"
+    "test": "node --test quest-lifecycle.test.js image-upload.test.js review-policy.test.js user-discovery.test.js moderation-mode.test.js moderation-policy.test.js routing-policy.test.js",
+    "test:integration": "node --test integration.test.js"
   },
   "repository": {
     "type": "git",

@@ -1,5 +1,5 @@
 import { apiFetch } from "../api";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Icon from "./Icon";
 import AddressLookup, { type GeocodedAddress } from "./AddressLookup";
@@ -19,6 +19,7 @@ const timeOptions = Array.from({ length: 48 }, (_, index) => {
   const period = hour < 12 ? "AM" : "PM";
   return { value, label: `${displayHour}:${minute} ${period}` };
 });
+const localDateValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 function readDefaultDropoff() {
   const fallback = localStorage.getItem("sidequest-default-dropoff") ?? "";
@@ -53,6 +54,9 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   const [dropoff, setDropoff] = useState<GeocodedAddress | null>(dropoffPrefill.address);
   const [pickupRoom, setPickupRoom] = useState("");
   const [dropoffRoom, setDropoffRoom] = useState(dropoffPrefill.roomNumber);
+  const [deadlineDate, setDeadlineDate] = useState(() => localDateValue(new Date()));
+  const [deadlineTime, setDeadlineTime] = useState("");
+  const [currentTime, setCurrentTime] = useState(() => new Date());
   const [resolvedDropoffPrefill, setResolvedDropoffPrefill] = useState<GeocodedAddress | null>(null);
   const [legacyDropoffSuggestions, setLegacyDropoffSuggestions] = useState<GeocodedAddress[]>([]);
   const submissionKey = useRef(crypto.randomUUID());
@@ -70,6 +74,29 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
     if (open && element && !element.open) element.showModal();
     else if (!open && element?.open) element.close();
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setInterval(() => setCurrentTime(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+
+  const availableTimeOptions = useMemo(() => {
+    if (!deadlineDate) return [];
+    const [year, month, day] = deadlineDate.split("-").map(Number);
+    const selectedDay = new Date(year, month - 1, day);
+    if (!Number.isFinite(selectedDay.getTime()) || localDateValue(selectedDay) !== deadlineDate || selectedDay < new Date(currentTime.getFullYear(), currentTime.getMonth(), currentTime.getDate())) return [];
+    return timeOptions.filter(option => {
+      const [hour, minute] = option.value.split(":").map(Number);
+      const candidate = new Date(year, month - 1, day, hour, minute);
+      return candidate.getFullYear() === year && candidate.getMonth() === month - 1 && candidate.getDate() === day
+        && candidate.getHours() === hour && candidate.getMinutes() === minute && candidate.getTime() > currentTime.getTime();
+    });
+  }, [deadlineDate, currentTime]);
+
+  useEffect(() => {
+    if (deadlineTime && !availableTimeOptions.some(option => option.value === deadlineTime)) setDeadlineTime("");
+  }, [deadlineTime, availableTimeOptions]);
 
   useEffect(() => {
     if (!open || !dropoffPrefill.text || dropoffPrefill.address) return;
@@ -179,8 +206,8 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
       <fieldset className="min-w-0">
         <legend className="text-sm font-semibold">Deadline</legend>
         <div className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block text-xs font-medium text-slate-600">Date<input name="endDate" className={inputClass} type="date" onFocus={event => event.currentTarget.showPicker?.()} required /></label>
-          <label className="block text-xs font-medium text-slate-600">Time<select name="endTime" className={inputClass} defaultValue="" required><option value="" disabled>Select a time</option>{timeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+          <label className="block text-xs font-medium text-slate-600">Date<input name="endDate" className={inputClass} type="date" min={localDateValue(currentTime)} value={deadlineDate} onChange={event => { setDeadlineDate(event.target.value); setDeadlineTime(""); }} onFocus={event => event.currentTarget.showPicker?.()} required /></label>
+          <label className="block text-xs font-medium text-slate-600">Time<select name="endTime" className={inputClass} value={deadlineTime} onChange={event => setDeadlineTime(event.target.value)} disabled={!deadlineDate || !availableTimeOptions.length} required><option value="" disabled>{!deadlineDate ? "Choose a date first" : availableTimeOptions.length ? "Select a time" : "No future times for this date"}</option>{availableTimeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
         </div>
       </fieldset>
       <div className="grid gap-2">
