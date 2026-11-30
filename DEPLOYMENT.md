@@ -89,9 +89,15 @@ The current free Render instance is deliberately a low-cost preview configuratio
 
 Atlas M0 currently provides 512 MB at no charge and is suitable for prototyping. SideQuest stores image bytes in MongoDB, so monitor capacity; consider external object storage only if needed and after approving its cost. Existing upload limits do not imply a larger Atlas quota.
 
+## Deploy the frontend to the existing SideQuest Worker
+
+In the `sidequest` Worker's **Settings → Builds**, connect `PenguinDaBozo/sidequest` and choose production branch `main`. Set the root directory to `frontend`, the build command to `npm run build`, and the deploy command to `npx wrangler deploy`. Use Node 22.15.0 with the `NODE_VERSION` build variable.
+
+The Worker configuration in `frontend/wrangler.toml` serves Vite's `dist` output, provides the app shell for direct quest links, and forwards `/api/*` through the existing proxy. After the first Worker deployment, set the runtime variable `BACKEND_ORIGIN` to the hosted HTTPS Express origin. Keep `VITE_API_BASE_URL` empty. Set the Express service's `APP_BASE_URL` to the Worker's public HTTPS origin, then verify the backend's `/health/ready` and the Worker's `/api/auth-status`.
+
 ## Deploy the frontend (Cloudflare Pages)
 
-1. In Cloudflare, open **Workers & Pages → Create application → Pages → Connect to Git**. Authorize the Cloudflare GitHub application for the private `appdev-at-mit/side-quest` repo.
+1. In Cloudflare, open **Workers & Pages → Create application → Pages → Connect to Git**. Authorize the Cloudflare GitHub application for `appdev-at-mit/sidequest`. Use a Pages-specific Wrangler configuration if deploying to Pages.
 2. Select production branch `main` and configure:
    - Root directory: `frontend`
    - Build command: `npm ci && npm run build`
