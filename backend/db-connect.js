@@ -1,14 +1,11 @@
-const { MongoClient, ObjectId } = require("mongodb");
+const { ObjectId } = require("bson");
+const { D1DocumentClient } = require("./d1-document-store.js");
 const { canTransition, normalizeQuestStatus, canAccept, cancellationStatus, expirationGraceDeadline, shouldArchiveExpiredQuest } = require("./quest-lifecycle.js");
 const { schemas } = require("./validation.js");
 const { STAGES, BACK, LABELS, UNDO_MS, isDelivery, deliveryStage, hasPickup, pickupRadius, distanceMeters, deliveryPreview } = require("./delivery-policy.js");
 const { REVIEW_WINDOW_MS, REVIEW_TAGS, reviewStarValue, isPublishedReview, normalizeTags, reviewWindowEnd } = require("./review-policy.js");
 const { moderationMessage } = require("./moderation-policy.js");
 const { INTERESTS, CAMPUS_REGIONS, normalizeSearchQuery, escapeRegex, prioritizeExactUsername, isEligibleForDiscovery, namePrefixes, scoreRecommendation } = require("./user-discovery.js");
-require("dotenv").config();
-
-const uri = process.env.MONGODB_URI;
-const databaseName = process.env.MONGODB_DB_NAME || "sidequest";
 const MAX_USER_IMAGE_STORAGE_BYTES = configuredByteLimit(process.env.MAX_USER_IMAGE_STORAGE_BYTES, 100 * 1024 * 1024, 5 * 1024 * 1024, 2 * 1024 * 1024 * 1024);
 const MAX_GLOBAL_IMAGE_STORAGE_BYTES = configuredByteLimit(process.env.MAX_GLOBAL_IMAGE_STORAGE_BYTES, 5 * 1024 * 1024 * 1024, 50 * 1024 * 1024, 100 * 1024 * 1024 * 1024);
 const ACTIVE_TRANSACTION_STATES = ["in_progress", "pending_review", "awaiting_payment", "payment_sent"];
@@ -151,16 +148,16 @@ function publicQuest(request, viewer, viewerIsParty) {
 }
 
 class DBController {
-    constructor() {
-        if (!uri) throw new Error("MONGODB_URI is required.");
-        this.client = new MongoClient(uri, { family: 4, serverSelectionTimeoutMS: 10000, maxPoolSize: 20, minPoolSize: 0 });
+    constructor(binding) {
+        if (!binding) throw new Error("The Cloudflare D1 binding is required.");
+        this.client = new D1DocumentClient(binding);
         this.connectionPromise = null;
     }
 
     async connect() {
         this.connectionPromise ??= this.client.connect();
         await this.connectionPromise;
-        this.db = this.client.db(databaseName);
+        this.db = this.client.db();
         this.requests = this.db.collection("requests");
         this.users = this.db.collection("users");
         this.messages = this.db.collection("messages");

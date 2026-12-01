@@ -1,0 +1,12 @@
+{
+  "name": "sidequest-d1-migration-tools",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "export": "node export-to-d1.mjs"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.6",
+    "mongodb": "^7.7.0"
+  }
+}

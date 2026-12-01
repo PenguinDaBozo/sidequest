@@ -1,10 +1,8 @@
 name = "sidequest"
-compatibility_date = "2026-11-26"
-main = "./worker.js"
-keep_vars = true
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-11-30"
 
-[assets]
-directory = "./dist"
-binding = "ASSETS"
-not_found_handling = "single-page-application"
-run_worker_first = ["/api", "/api/*"]
+[[services]]
+binding = "SIDEQUEST_API"
+service = "sidequest-api"
+environment = "production"

@@ -11,7 +11,8 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     server: {
       proxy: {
-        '/api': env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:3000',
+        '/api': env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8787',
+        '/health': env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8787',
       },
     },
   }

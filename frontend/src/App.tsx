@@ -51,7 +51,7 @@ function questIdFromLocation() {
 export default function App() {
   const [page, setPage] = useState<Page>(pageFromLocation);
   const [menuOpen, setMenuOpen] = useState(false);
-  const { isLoggedIn, checkingSession, setIsLoggedIn, setUserName, userName, userKerb, setUserKerb } = useAuth();
+  const { isLoggedIn, checkingSession, setUserName, userName, userKerb } = useAuth();
   const [dropoffOpen, setDropoffOpen] = useState(false);
   const [dropoffAddress, setDropoffAddress] = useState(() => localStorage.getItem("sidequest-default-dropoff") || "Current location");
   const [dropoffCoordinates, setDropoffCoordinates] = useState<Coordinates>(selectedDropoffCoordinates);
@@ -524,14 +524,7 @@ export default function App() {
             </button>
           ))}
           <div className="mt-auto">
-            <button onClick={() => {
-              void apiFetch("/api/logout", { method: "DELETE" }).finally(() => {
-                setIsLoggedIn(false);
-                setUserName("");
-                setUserKerb("");
-                navigate("map");
-              });
-            }} className="mt-1 w-full rounded-md px-3 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">
+            <button onClick={() => { window.location.assign("/cdn-cgi/access/logout"); }} className="mt-1 w-full rounded-md px-3 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">
               Sign out
             </button>
             <div className="flex flex-wrap items-center gap-1 border-t border-[#BED8D4] pt-2">

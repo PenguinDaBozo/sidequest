@@ -1,63 +1,37 @@
 import express from "express";
+import { httpServerHandler } from "cloudflare:node";
 import DBController from "./db-connect.js";
-import { ObjectId } from "mongodb";
-import passport from "passport";
-import {Strategy as LocalStrategy} from "passport-local";
-import session from "express-session";
-import argon2 from "argon2";
-import dotenv from "dotenv";
-import MongoStore from "connect-mongo";
-import path from "path";
+import { ObjectId } from "bson";
 import { createHash, timingSafeEqual } from "node:crypto";
 import locationService from "./location-service.js";
 import auth from "./auth.js";
+import { verifyAccessAssertion, localAccessIdentity } from "./access-auth.js";
 import inputValidation from "./validation.js";
 import { MAX_MESSAGE_IMAGES, receiveImage, sanitizeImage } from "./image-upload.js";
 import moderationPolicy from "./moderation-policy.js";
-import { resolveModerationMode, isLocalMongoUri } from "./moderation-mode.js";
+import { resolveModerationMode } from "./moderation-mode.js";
 import discovery from "./user-discovery.js";
 import deliveryPolicy from "./delivery-policy.js";
-dotenv.config();
 
-const moderationMode = resolveModerationMode(process.env);
-
-const sessionSecret = process.env.SESSION_SECRET || process.env.SECRET;
-if (typeof sessionSecret !== "string" || sessionSecret.length < 32) {
-    throw new Error("SESSION_SECRET (or legacy SECRET) must contain at least 32 characters before the API can start.");
-}
+let env = {};
+let moderationMode;
+let production = false;
+let db;
 
 const app = express();
-const production = process.env.NODE_ENV === "production";
-const port = Number.parseInt(process.env.PORT ?? "3000", 10);
-const databaseName = process.env.MONGODB_DB_NAME || "sidequest";
-const db = new DBController();
-const mongoClientPromise = db.connectionPromise ?? (db.connectionPromise = db.client.connect());
-const sessionStore = MongoStore.create({
-    clientPromise: mongoClientPromise,
-    dbName: databaseName,
-    collectionName: "sessions",
-    ttl: 30 * 24 * 60 * 60,
-});
-const sessionCookie = { httpOnly: true, sameSite: "lax", secure: production, path: "/" };
-const rememberDuration = 30 * 24 * 60 * 60 * 1000;
-const { attachAuthenticatedUser, requireAuthentication, isQuestParticipant } = auth;
+const { requireAuthentication, isQuestParticipant, toAuthenticatedUser } = auth;
 const { schemas, parseReward } = inputValidation;
 
 app.disable("x-powered-by");
-app.set("trust proxy", production ? 1 : false);
 app.get("/health/live", (_req, res) => res.status(200).json({ status: "ok" }));
 app.get("/health/ready", async (_req, res) => {
     const missingConfiguration = [];
-    if (!process.env.MONGODB_URI) missingConfiguration.push("MONGODB_URI");
-    if (!sessionSecret) missingConfiguration.push("SESSION_SECRET");
-    if (production && !(process.env.APP_BASE_URL || process.env.FRONTEND_URL || process.env.FRONTEND_ORIGIN)) missingConfiguration.push("APP_BASE_URL");
-    if (production && !process.env.BACKGROUND_JOB_SECRET) missingConfiguration.push("BACKGROUND_JOB_SECRET");
+    if (!env.SIDEQUEST_DB) missingConfiguration.push("SIDEQUEST_DB");
+    if (production && (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD)) missingConfiguration.push("Cloudflare Access");
     let database = "unavailable";
     try { await db.ping(); database = "connected"; } catch { /* Keep diagnostics safe and concise. */ }
-    let sessionStorage = "unavailable";
-    try { await new Promise((resolve, reject) => sessionStore.get("__sidequest_readiness_probe__", error => error ? reject(error) : resolve())); sessionStorage = "ready"; } catch { /* Avoid leaking database diagnostics. */ }
-    const ready = database === "connected" && sessionStorage === "ready" && missingConfiguration.length === 0;
-    res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "not_ready", checks: { database, sessionStore: sessionStorage, backgroundJobs: production ? (process.env.BACKGROUND_JOB_SECRET ? "configured" : "not_configured") : "local_interval" }, missingConfiguration });
+    const ready = database === "connected" && missingConfiguration.length === 0;
+    res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "not_ready", checks: { database, signIn: production ? (env.ACCESS_AUD && env.ACCESS_TEAM_DOMAIN ? "configured" : "not_configured") : "local_demo_identity" }, missingConfiguration });
 });
 app.use((_req, res, next) => {
     res.set("X-Content-Type-Options", "nosniff");
@@ -79,7 +53,7 @@ function queueNotification(label, recipient, notification, dedupeKey) {
 }
 function rateLimited(req, res, bucket, maxHits, windowMs = 60000) {
     const now = Date.now();
-    const key = `${bucket}:${req.ip || req.socket.remoteAddress || "unknown"}`;
+    const key = `${bucket}:${req.get("cf-connecting-ip") || req.ip || "unknown"}`;
     const current = writeRateLimits.get(key) ?? { count: 0, expires: now + windowMs };
     if (current.expires <= now) { current.count = 0; current.expires = now + windowMs; }
     current.count += 1;
@@ -93,12 +67,11 @@ function rateLimited(req, res, bucket, maxHits, windowMs = 60000) {
 app.use("/api", (req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
-        if (req.method === "POST" && req.path === "/internal/background-jobs" && backgroundJobAuthorized(req)) return next();
         const allowedOrigins = new Set();
-        for (const value of [process.env.APP_BASE_URL, process.env.FRONTEND_URL, process.env.FRONTEND_ORIGIN]) {
+        for (const value of [env.APP_BASE_URL, env.FRONTEND_URL, env.FRONTEND_ORIGIN]) {
             try { if (value) allowedOrigins.add(new URL(value).origin); } catch { /* Invalid configuration is ignored. */ }
         }
-        if (!production) for (const value of ["http://localhost:5174", "http://127.0.0.1:5174", "http://localhost:3000", "http://127.0.0.1:3000"]) allowedOrigins.add(value);
+        if (!production) for (const value of ["http://localhost:5174", "http://127.0.0.1:5174", "http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8787", "http://127.0.0.1:8787"]) allowedOrigins.add(value);
         const sameOrigin = `${req.protocol}://${req.get("host")}`;
         const originHeader = req.get("origin");
         let sourceOrigin = originHeader;
@@ -112,17 +85,55 @@ app.use("/api", (req, res, next) => {
     }
     next();
 });
-app.use(session({
-    secret: sessionSecret,
-    resave: false,
-    saveUninitialized: false,
-    cookie: sessionCookie,
-    store: sessionStore,
-}));
-app.use(passport.initialize());
-app.use(passport.session());
-app.use("/api", attachAuthenticatedUser);
 const activityWriteTimes = new Map();
+app.use("/api", async (req, res, next) => {
+    req.isAuthenticated = () => false;
+    req.auth = null;
+    try {
+        let identity;
+        const assertion = req.get("cf-access-jwt-assertion");
+        if (assertion) identity = await verifyAccessAssertion(assertion, env);
+        else identity = localAccessIdentity(env);
+        if (!identity) return next();
+        const kerb = identity.email.split("@")[0];
+        if (!schemas.kerb(kerb)) return res.status(403).json({ msg: "This MIT email does not map to a valid SideQuest username." });
+
+        let user = await db.users.findOne({ kerb });
+        if (user?.identityProvider === "cloudflare-access" && user.externalIdentityId && user.externalIdentityId !== identity.email) {
+            return res.status(403).json({ msg: "This account is linked to a different verified identity." });
+        }
+        if (!user) {
+            const now = new Date();
+            await db.users.updateOne({ kerb }, { $setOnInsert: {
+                kerb, kerbSearch: kerb.toLowerCase(), name: identity.name || kerb, namePrefixes: [identity.name || kerb],
+                bio: "", createdAt: now, roles: [], strikes: 0, moderationStatus: "active", blocked: [], blockedUserIds: [],
+                pfp: null, interests: [], campusRegion: null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true,
+            } }, { upsert: true });
+            user = await db.users.findOne({ kerb });
+        }
+        if (!user) return res.status(503).json({ msg: "Could not prepare your SideQuest account." });
+        if (user.identityProvider !== "cloudflare-access" || user.externalIdentityId !== identity.email
+            || user.identityVerificationStatus !== "verified" || user.password || (identity.name && !user.name)) {
+            await db.users.updateOne({ _id: user._id }, {
+                $set: {
+                    identityProvider: "cloudflare-access", externalIdentityId: identity.email,
+                    verifiedUniversityIdentityId: identity.email, identityVerificationStatus: "verified",
+                    email: identity.email, lastSignedInAt: new Date(),
+                    ...(identity.name && !user.name ? { name: identity.name, namePrefixes: [identity.name] } : {}),
+                },
+                $unset: { password: "" },
+            });
+            user = await db.users.findOne({ _id: user._id });
+        }
+        req.user = user;
+        req.auth = toAuthenticatedUser(user);
+        req.isAuthenticated = () => Boolean(req.auth?.userId);
+        next();
+    } catch (error) {
+        console.error("Access identity could not be verified:", error.name);
+        res.status(401).json({ msg: "Sign in with your verified MIT email to continue." });
+    }
+});
 app.use("/api", (req, _res, next) => {
     const userId = req.auth?.userId;
     const now = Date.now();
@@ -135,45 +146,14 @@ app.use("/api", (req, _res, next) => {
 });
 app.use("/api", (req, res, next) => {
     const publicRoute = (req.method === "GET" && ["/auth-status", "/admin/status"].includes(req.path))
-        || (req.method === "POST" && ["/login", "/signup"].includes(req.path))
         || (req.method === "POST" && req.path === "/internal/background-jobs")
         || (req.method === "DELETE" && req.path === "/logout");
     return publicRoute ? next() : requireAuthentication(req, res, next);
 });
-app.use(express.static(path.resolve("../frontend/dist")));
-
-passport.use(new LocalStrategy({usernameField: "kerb"},
-    async (kerb, password, done) => {
-        try {
-            const theUser = await db.findUser(kerb);
-            const correct = await argon2.verify(theUser?.password ?? dummyPasswordHash, password);
-            if (theUser && correct) {
-                return done(null, theUser);
-            }
-            return done(null, false);
-        } catch (e) {
-            return done(e);
-        }
-    }
-))
-passport.serializeUser((user, done) => {
-    done(null, `id:${String(user._id)}`);
-})
-passport.deserializeUser(async (identityId, done) => {
-    try {
-        const user = typeof identityId === "string" && identityId.startsWith("id:")
-            ? await db.findUserById(identityId.slice(3))
-            : await db.findUser(identityId); // Existing sessions stored the Kerberos alias.
-        return done(null, user || false);
-    } catch (e) {
-        return done(e);
-    }
-})
 const { sanitizeText } = DBController;
-let dummyPasswordHash;
 
 function backgroundJobAuthorized(req) {
-    const secret = process.env.BACKGROUND_JOB_SECRET;
+    const secret = env.BACKGROUND_JOB_SECRET;
     const supplied = req.get("authorization") ?? "";
     const expected = secret ? `Bearer ${secret}` : "";
     const suppliedBuffer = Buffer.from(supplied);
@@ -182,11 +162,11 @@ function backgroundJobAuthorized(req) {
 }
 
 function adminKerbs() {
-    return new Set((process.env.ADMIN_KERBS ?? "").split(",").map(value => value.trim()).filter(Boolean));
+    return new Set((env.ADMIN_KERBS ?? "").split(",").map(value => value.trim()).filter(Boolean));
 }
 
 function moderatorKerbs() {
-    return new Set([...(process.env.MODERATOR_KERBS ?? "").split(","), ...adminKerbs()].map(value => value.trim()).filter(Boolean));
+    return new Set([...(env.MODERATOR_KERBS ?? "").split(","), ...adminKerbs()].map(value => value.trim()).filter(Boolean));
 }
 
 function requireAdmin(req, res) {
@@ -219,11 +199,6 @@ function moderationHistoryEntry(screening) {
     };
 }
 
-function validCredentials(kerb, password) {
-    return typeof kerb === "string" && kerb.length > 0 && kerb.length <= 64
-        && typeof password === "string" && password.length > 0 && password.length <= 256;
-}
-
 function summarizeQuestTitle(description) {
     const firstSentence = description.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0]
         .replace(/[.!?]+$/, "")
@@ -240,33 +215,18 @@ function summarizeQuestTitle(description) {
     return `${title.charAt(0).toLocaleUpperCase()}${title.slice(1)}${title.length < firstSentence.length ? "…" : ""}`;
 }
 
-(async () => {
+let apiReadyPromise;
+let startupFailure = null;
+function initializeApi(runtimeEnv = {}) {
+    if (apiReadyPromise) return apiReadyPromise;
+    if (!runtimeEnv.SIDEQUEST_DB) return Promise.resolve(false);
+    env = runtimeEnv;
+    production = env.NODE_ENV === "production";
+    moderationMode = resolveModerationMode(env);
+    db = new DBController(env.SIDEQUEST_DB);
+    app.set("trust proxy", production ? 1 : false);
+    apiReadyPromise = (async () => {
     await db.connect();
-    dummyPasswordHash = await argon2.hash("unused authentication placeholder");
-
-    console.log("Successfully connected");
-    const reconcileQuestLifecycle = () => db.reconcileQuestLifecycle()
-        .then(result => {
-            if (result.newlyExpired) console.log(`Expired ${result.newlyExpired} quest(s) past their deadline.`);
-            if (result.archived) console.log(`Archived ${result.archived} expired quest(s) after their grace period.`);
-            return result;
-        })
-        .then(async result => {
-            const published = await db.publishDueReviews();
-            const reminders = await db.dueReviewReminders();
-            if (published) console.log(`Published ${published} quest review(s) after the blind review window.`);
-            if (reminders) console.log(`Sent ${reminders} quest review reminder(s).`);
-            const removed = await db.cleanupUnattachedImages();
-            if (removed) console.log(`Removed ${removed} unattached image(s).`);
-            return result;
-        })
-        .catch(error => console.error("Quest lifecycle reconciliation failed:", error.name));
-    void reconcileQuestLifecycle();
-    let questCleanupTimer = null;
-    if (!production) {
-        questCleanupTimer = setInterval(() => { void reconcileQuestLifecycle(); }, 60 * 1000);
-        questCleanupTimer.unref();
-    }
 
     app.get("/api/auth-status", (req, res) => {
         res.json({
@@ -278,14 +238,10 @@ function summarizeQuestTitle(description) {
     });
 
     app.post("/api/internal/background-jobs", async (req, res, next) => {
-        if (!process.env.BACKGROUND_JOB_SECRET) return res.status(503).json({ msg: "Background job authentication is not configured." });
+        if (!env.BACKGROUND_JOB_SECRET) return res.status(503).json({ msg: "Background job authentication is not configured." });
         if (!backgroundJobAuthorized(req)) return res.status(401).json({ msg: "Unauthorized." });
         try {
-            const lifecycle = await db.reconcileQuestLifecycle();
-            const publishedReviews = await db.publishDueReviews();
-            const reviewReminders = await db.dueReviewReminders();
-            const removedImages = await db.cleanupUnattachedImages();
-            return res.json({ status: "completed", lifecycle, publishedReviews, reviewReminders, removedImages });
+            return res.json({ status: "completed", ...(await runBackgroundJobs()) });
         } catch (error) { return next(error); }
     });
 
@@ -494,60 +450,15 @@ function summarizeQuestTitle(description) {
     app.post("/api/signup", async (req, res) => {
         if (rateLimited(req, res, "signup", 5, 60 * 60 * 1000)) return;
         const { kerb, name, password } = req.body ?? {};
-        if (!schemas.kerb(kerb) || !validCredentials(kerb, password)
-            || kerb.trim() !== kerb
-            || typeof name !== "string" || !name.trim() || name.trim().length > 100) {
-            return res.status(400).json({ result: "fail", msg: "Enter a name and a valid Kerberos username." });
-        }
-        if (!schemas.password(password)) {
-            return res.status(400).json({ result: "fail", msg: "Use a password with at least 12 characters." });
-        }
-
-        try {
-            const hash = await argon2.hash(password);
-            await db.signup(kerb, name.trim(), hash);
-            res.status(200).json({ result: "success", msg: "Account created." });
-        } catch (error) {
-            if (error.code === 11000) {
-                return res.status(409).json({ result: "fail", msg: "An account already exists for that username." });
-            }
-            throw error;
-        }
+        return res.status(410).json({ result: "fail", msg: "SideQuest sign-in now uses verified MIT email through Cloudflare Access." });
     });
 
-    app.post("/api/login", (req, res, next) => {
-        if (rateLimited(req, res, "login", 10, 15 * 60 * 1000)) return;
-        const { kerb, password, remember } = req.body ?? {};
-        const invalidLogin = () => res.status(401).json({
-            result: "fail",
-            msg: "Incorrect username or password."
-        });
-        if (!validCredentials(kerb, password)) return invalidLogin();
-
-        passport.authenticate("local", (error, user) => {
-            if (error) return next(error);
-            if (!user) return invalidLogin();
-
-            req.logIn(user, (loginError) => {
-                if (loginError) return next(loginError);
-                if (remember === true) req.session.cookie.maxAge = rememberDuration;
-                req.session.save((saveError) => {
-                    if (saveError) return next(saveError);
-                    res.json({ result: "success", msg: "Logged in", kerb: user.kerb, name: user.name ?? "" });
-                });
-            });
-        })(req, res, next);
+    app.post("/api/login", (_req, res) => {
+        return res.status(410).json({ result: "fail", msg: "SideQuest sign-in now uses verified MIT email through Cloudflare Access." });
     });
 
-    app.delete("/api/logout", (req, res, next) => {
-        req.logout(error => {
-            if (error) return next(error);
-            req.session.destroy(destroyError => {
-                if (destroyError) return next(destroyError);
-                res.clearCookie("connect.sid", sessionCookie);
-                res.json({ result: "success", msg: "Logged out" });
-            });
-        });
+    app.delete("/api/logout", (_req, res) => {
+        res.json({ result: "success", logoutUrl: "/cdn-cgi/access/logout" });
     });
 
     app.get("/api/get-all-requests", async (req, res) => {
@@ -605,7 +516,7 @@ function summarizeQuestTitle(description) {
             const latitude2 = toRadians(context.destination[0]);
             const haversineA = Math.sin(latitudeDelta / 2) ** 2 + Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(longitudeDelta / 2) ** 2;
             const distanceKm = 2 * 6371.0088 * Math.asin(Math.sqrt(Math.min(1, haversineA)));
-            const localAreaLimitKm = Number(process.env.ROUTE_LOCAL_DELIVERY_MAX_KM ?? 5);
+        const localAreaLimitKm = Number(env.ROUTE_LOCAL_DELIVERY_MAX_KM ?? 5);
             if (!Number.isFinite(distanceKm) || !Number.isFinite(localAreaLimitKm) || localAreaLimitKm <= 0) return res.status(503).json({ msg: "Directions are temporarily unavailable." });
             if (distanceKm > localAreaLimitKm + 0.1) return res.status(422).json({ data: { code: "OutsideLocalArea" } });
             const router = mode === "foot" ? "routed-foot" : mode === "cycling" ? "routed-bike" : "routed-car";
@@ -713,7 +624,7 @@ function summarizeQuestTitle(description) {
 
     app.get("/api/admin/dev/pending-test-quests", async (req, res, next) => {
         if (!requireAdmin(req, res)) return;
-        if (production || !isLocalMongoUri(process.env.MONGODB_URI)) return res.status(404).json({ msg: "Development moderation tools are unavailable." });
+        if (production || env.ALLOW_LOCAL_DEMO_IDENTITY !== "true") return res.status(404).json({ msg: "Development moderation tools are unavailable." });
         try { return res.json({ quests: await db.developmentPendingTestQuests() }); }
         catch (error) { return next(error); }
     });
@@ -721,7 +632,7 @@ function summarizeQuestTitle(description) {
     app.post("/api/admin/dev/pending-test-quests/approve", async (req, res, next) => {
         if (rateLimited(req, res, "admin-dev-approve-test-quests", 5)) return;
         if (!requireAdmin(req, res)) return;
-        if (production || !isLocalMongoUri(process.env.MONGODB_URI)) return res.status(404).json({ msg: "Development moderation tools are unavailable." });
+        if (production || env.ALLOW_LOCAL_DEMO_IDENTITY !== "true") return res.status(404).json({ msg: "Development moderation tools are unavailable." });
         const ids = req.body?.questIds;
         if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || ids.some(id => !schemas.objectId(id))) {
             return res.status(400).json({ msg: "Choose between 1 and 50 valid pending quest IDs." });
@@ -1237,15 +1148,6 @@ function summarizeQuestTitle(description) {
         } catch (error) { next(error); }
     });
 
-    app.get("/quests/:id", (req, res) => {
-        if (!schemas.objectId(req.params.id)) return res.status(404).end();
-        res.sendFile(path.resolve("../frontend/index.html"));
-    });
-
-    app.get("/", async (req, res) => {
-        res.status(200).sendFile(path.resolve("../frontend/index.html"));
-    })
-
     app.use((error, req, res, next) => {
         if (res.headersSent) return next(error);
         if (error.type === "entity.parse.failed") {
@@ -1255,34 +1157,32 @@ function summarizeQuestTitle(description) {
         res.status(500).json({ result: "fail", msg: "The server could not complete the request." });
     });
 
-    const server = app.listen(port);
-    let shuttingDown = false;
-    const shutdown = signal => {
-        if (shuttingDown) return;
-        shuttingDown = true;
-        console.log(`Received ${signal}; closing the API and MongoDB connection.`);
-        if (questCleanupTimer) clearInterval(questCleanupTimer);
-        server.close(async error => {
-            if (error) {
-                console.error("API shutdown failed:", error.name);
-                process.exitCode = 1;
-            }
-            try {
-                await db.close();
-            } catch (closeError) {
-                console.error("MongoDB shutdown failed:", closeError.name);
-                process.exitCode = 1;
-            }
-        });
-    };
-    process.once("SIGINT", () => shutdown("SIGINT"));
-    process.once("SIGTERM", () => shutdown("SIGTERM"));
-})().catch(async error => {
-    console.error("API startup failed:", error.name);
-    try {
-        await db.close();
-    } catch (closeError) {
-        console.error("MongoDB cleanup after startup failure failed:", closeError.name);
-    }
-    process.exitCode = 1;
-});
+    app.listen(3000);
+    return true;
+    })().catch(error => {
+        startupFailure = error;
+        console.error("SideQuest Worker startup failed:", error.name, error.code ?? "", error.message);
+        return false;
+    });
+    return apiReadyPromise;
+}
+
+const handleExpressRequest = httpServerHandler({ port: 3000 });
+export async function runBackgroundJobs(runtimeEnv = {}) {
+    if (!await initializeApi(runtimeEnv)) throw new Error("SideQuest API is not ready.");
+    const lifecycle = await db.reconcileQuestLifecycle();
+    const publishedReviews = await db.publishDueReviews();
+    const reviewReminders = await db.dueReviewReminders();
+    const removedImages = await db.cleanupUnattachedImages();
+    return { lifecycle, publishedReviews, reviewReminders, removedImages };
+}
+
+export default {
+    async fetch(request, runtimeEnv, context) {
+        if (!await initializeApi(runtimeEnv)) return Response.json({
+            msg: "SideQuest API is not ready.",
+            ...(env.NODE_ENV === "development" && startupFailure ? { startupError: startupFailure.message } : {}),
+        }, { status: 503 });
+        return handleExpressRequest.fetch(request, runtimeEnv, context);
+    },
+};

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { ObjectId } = require("mongodb");
+const { ObjectId } = require("bson");
 const DBController = require("./db-connect.js");
 const { INTERESTS, CAMPUS_REGIONS, normalizeSearchQuery, escapeRegex, prioritizeExactUsername, isEligibleForDiscovery, namePrefixes, scoreRecommendation, recommendationWeights, DEFAULT_WEIGHTS } = require("./user-discovery.js");
 

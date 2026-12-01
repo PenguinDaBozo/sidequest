@@ -1,7 +1,5 @@
 const { createHash } = require("node:crypto");
 const { schemas } = require("./validation.js");
-require("dotenv").config();
-
 const PHOTON_API = process.env.PHOTON_API_URL || "https://photon.komoot.io/api/";
 const MIT_CENTER = { lat: 42.3585, lng: -71.0935 };
 const cache = new Map();

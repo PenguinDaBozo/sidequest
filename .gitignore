@@ -3,11 +3,14 @@ node_modules/
 **/node_modules/
 dist/
 dist-ssr/
+.wrangler/
 
 # Local environment files and secrets (commit only the .env.example templates)
 .env
 .env.*
 !.env.example
+.dev.vars*
+!.dev.vars.example
 **/.env
 **/.env.*
 !**/.env.example

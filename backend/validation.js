@@ -1,5 +1,3 @@
-require("dotenv").config();
-
 const DEFAULT_MAX_REWARD_CENTS = 100000;
 const configuredRewardLimit = Number.parseInt(process.env.MAX_QUEST_REWARD_CENTS ?? "", 10);
 const MAX_REWARD_CENTS = Number.isSafeInteger(configuredRewardLimit) && configuredRewardLimit >= 300

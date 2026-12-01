@@ -1,12 +1,13 @@
 {
   "name": "sidequest",
   "version": "1.0.0",
-  "main": "test-db.js",
+  "main": "worker.js",
   "scripts": {
-    "dev": "node api.js",
-    "start": "node api.js",
-    "test": "node --test quest-lifecycle.test.js image-upload.test.js review-policy.test.js user-discovery.test.js moderation-mode.test.js moderation-policy.test.js routing-policy.test.js",
-    "test:integration": "node --test integration.test.js"
+    "dev": "wrangler dev --env dev --port 8787",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply sidequest --local --env dev",
+    "db:migrate:remote": "wrangler d1 migrations apply sidequest --remote",
+    "db:export": "node migration-tools/export-to-d1.mjs"
   },
   "repository": {
     "type": "git",
@@ -23,19 +24,11 @@
   "homepage": "https://github.com/appdev-at-mit/sidequest#readme",
   "description": "",
   "dependencies": {
-    "@node-saml/passport-saml": "^5.1.1",
-    "argon2": "^0.45.1",
-    "bcrypt": "^6.0.0",
-    "connect-mongo": "^6.0.0",
-    "cookie": "^2.0.1",
-    "cookie-parser": "^1.4.7",
-    "dotenv": "^18.0.6",
+    "bson": "^7.3.3",
     "express": "^5.2.1",
-    "express-session": "^1.19.0",
-    "mongodb": "^7.7.0",
-    "multer": "^2.5.0",
-    "passport": "^0.7.0",
-    "passport-local": "^1.0.0",
-    "sharp": "^0.35.5"
+    "multer": "^2.5.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.1"
   }
 }

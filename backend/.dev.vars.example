@@ -1,0 +1,15 @@
+# Optional local overrides for Wrangler. The local demo identity in wrangler.toml
+# is only active with `wrangler dev --env dev`; production requires Access JWTs.
+NODE_ENV=development
+MODERATION_MODE=auto_approve
+ALLOW_LOCAL_DEMO_IDENTITY=true
+DEV_AUTH_EMAIL=test@mit.edu
+ACCESS_EMAIL_DOMAIN=mit.edu
+MAX_QUEST_REWARD_CENTS=100000
+MAX_IMAGE_BYTES=5242880
+MAX_IMAGE_WIDTH=4096
+MAX_IMAGE_HEIGHT=4096
+MAX_IMAGE_PIXELS=16777216
+MAX_USER_IMAGE_STORAGE_BYTES=104857600
+MAX_GLOBAL_IMAGE_STORAGE_BYTES=5368709120
+ROUTE_LOCAL_DELIVERY_MAX_KM=5

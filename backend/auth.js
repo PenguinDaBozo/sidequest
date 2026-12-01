@@ -1,8 +1,8 @@
-const { ObjectId } = require("mongodb");
+const { ObjectId } = require("bson");
 
 function toAuthenticatedUser(user) {
     if (!user?._id || !user.kerb) return null;
-    const providerVerified = user.identityProvider === "mit-touchstone"
+    const providerVerified = ["mit-touchstone", "cloudflare-access"].includes(user.identityProvider)
         && typeof user.externalIdentityId === "string" && Boolean(user.externalIdentityId)
         && typeof user.verifiedUniversityIdentityId === "string" && Boolean(user.verifiedUniversityIdentityId);
     return Object.freeze({

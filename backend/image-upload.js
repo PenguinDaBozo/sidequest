@@ -1,5 +1,4 @@
 import multer from "multer";
-import sharp from "sharp";
 import path from "node:path";
 
 const MiB = 1024 * 1024;
@@ -10,16 +9,8 @@ export const MAX_IMAGE_PIXELS = boundedInteger(process.env.MAX_IMAGE_PIXELS, 16_
 export const MAX_CONCURRENT_IMAGE_UPLOADS = boundedInteger(process.env.MAX_CONCURRENT_IMAGE_UPLOADS, 3, 1, 16);
 export const MAX_MESSAGE_IMAGES = 3;
 
-const extensions = new Map([[".jpg", "jpeg"], [".jpeg", "jpeg"], [".png", "png"], [".webp", "webp"]]);
-const mimeTypes = new Map([["jpeg", "image/jpeg"], ["png", "image/png"], ["webp", "image/webp"]]);
-const signatures = {
-  jpeg: buffer => buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff,
-  png: buffer => buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-  webp: buffer => buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP",
-};
-
-sharp.concurrency(2);
-sharp.cache({ memory: 64, files: 0, items: 32 });
+const extensions = new Map([[".webp", "webp"]]);
+const mimeTypes = new Map([["webp", "image/webp"]]);
 
 let activeUploads = 0;
 const receiveSingleFile = multer({
@@ -33,7 +24,7 @@ const receiveSingleFile = multer({
     const safeName = name.length <= 120 && !/[\\/\u0000-\u001f]/.test(name)
       && !stem.includes(".") && /^[\p{L}\p{N}_ -]{1,100}$/u.test(stem);
     if (!safeName || !format || file.mimetype !== mimeTypes.get(format)) {
-      const error = new Error("Use a .jpg, .jpeg, .png, or .webp image with a matching image type.");
+      const error = new Error("Use a .webp image with matching image contents.");
       error.code = "INVALID_IMAGE_TYPE";
       callback(error);
       return;
@@ -47,30 +38,32 @@ function boundedInteger(value, fallback, minimum, maximum) {
   return Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : fallback;
 }
 
-function hasMultipleFrames(buffer, format) {
-  if (format === "png") {
-    let offset = 8;
-    while (offset + 12 <= buffer.length) {
-      const length = buffer.readUInt32BE(offset);
-      if (offset + length + 12 > buffer.length) return false;
-      if (buffer.toString("ascii", offset + 4, offset + 8) === "acTL") return true;
-      offset += length + 12;
+function webpMetadata(buffer) {
+  if (buffer.length < 30 || buffer.toString("ascii", 0, 4) !== "RIFF" || buffer.toString("ascii", 8, 12) !== "WEBP") return null;
+  const riffLength = buffer.readUInt32LE(4) + 8;
+  if (riffLength !== buffer.length) return null;
+  let width = 0, height = 0, animated = false, offset = 12;
+  while (offset + 8 <= buffer.length) {
+    const kind = buffer.toString("ascii", offset, offset + 4);
+    const length = buffer.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    const end = start + length;
+    if (end > buffer.length) return null;
+    if (kind === "ANIM" || kind === "ANMF") animated = true;
+    if (kind === "VP8X" && length >= 10) {
+      animated ||= (buffer[start] & 0x02) !== 0;
+      width = 1 + buffer[start + 4] + (buffer[start + 5] << 8) + (buffer[start + 6] << 16);
+      height = 1 + buffer[start + 7] + (buffer[start + 8] << 8) + (buffer[start + 9] << 16);
+    } else if (kind === "VP8 " && length >= 10 && buffer[start + 3] === 0x9d && buffer[start + 4] === 0x01 && buffer[start + 5] === 0x2a) {
+      width = buffer.readUInt16LE(start + 6) & 0x3fff;
+      height = buffer.readUInt16LE(start + 8) & 0x3fff;
+    } else if (kind === "VP8L" && length >= 5 && buffer[start] === 0x2f) {
+      width = 1 + buffer[start + 1] + ((buffer[start + 2] & 0x3f) << 8);
+      height = 1 + (buffer[start + 2] >> 6) + (buffer[start + 3] << 2) + ((buffer[start + 4] & 0x0f) << 10);
     }
-    return false;
+    offset = end + (length % 2);
   }
-  if (format === "webp") {
-    let offset = 12;
-    while (offset + 8 <= buffer.length) {
-      const type = buffer.toString("ascii", offset, offset + 4);
-      const length = buffer.readUInt32LE(offset + 4);
-      if (offset + length + 8 > buffer.length) return false;
-      if (type === "ANIM" || type === "ANMF") return true;
-      if (type === "VP8X" && length > 0 && (buffer[offset + 8] & 0x02) !== 0) return true;
-      offset += 8 + length + (length % 2);
-    }
-    return false;
-  }
-  return format === "jpeg" && buffer.includes(Buffer.from("MPF\0", "ascii"));
+  return offset === buffer.length && width > 0 && height > 0 ? { width, height, animated } : null;
 }
 
 function uploadError(res, error) {
@@ -105,34 +98,13 @@ export function receiveImage(req, res, next) {
 export async function sanitizeImage(file) {
   if (!file?.buffer?.length || file.buffer.length > MAX_IMAGE_BYTES) throw imageError("The image is empty or too large.");
   const extensionFormat = extensions.get(path.extname(file.originalname).toLowerCase());
-  const signatureFormat = Object.entries(signatures).find(([, matches]) => matches(file.buffer))?.[0];
-  if (!extensionFormat || !signatureFormat || extensionFormat !== signatureFormat || file.mimetype !== mimeTypes.get(signatureFormat)) {
-    throw imageError("The file name, image type, and image contents must all match JPEG, PNG, or WebP.");
+  if (extensionFormat !== "webp" || file.mimetype !== "image/webp") throw imageError("Images must be converted to a static WebP before upload.");
+  const metadata = webpMetadata(file.buffer);
+  if (!metadata || metadata.animated) throw imageError("Use one valid, non-animated WebP image.");
+  if (metadata.width > MAX_IMAGE_WIDTH || metadata.height > MAX_IMAGE_HEIGHT || metadata.width * metadata.height > MAX_IMAGE_PIXELS) {
+    throw imageError("Use one image no larger than 4096 × 4096 pixels.");
   }
-  if (hasMultipleFrames(file.buffer, signatureFormat)) throw imageError("Animated or multi-image files are not supported.");
-
-  const inputOptions = { failOn: "warning", limitInputPixels: MAX_IMAGE_PIXELS, sequentialRead: true };
-  try {
-    const source = sharp(file.buffer, inputOptions).timeout({ seconds: 5 });
-    const metadata = await source.metadata();
-    if (metadata.format !== signatureFormat || (metadata.pages ?? 1) !== 1 || metadata.width == null || metadata.height == null
-      || metadata.width > MAX_IMAGE_WIDTH || metadata.height > MAX_IMAGE_HEIGHT || metadata.width * metadata.height > MAX_IMAGE_PIXELS) {
-      throw imageError("Use one static image no larger than 4096 × 4096 pixels.");
-    }
-
-    const { data, info } = await sharp(file.buffer, inputOptions)
-      .timeout({ seconds: 5 })
-      .rotate()
-      .resize({ width: MAX_IMAGE_WIDTH, height: MAX_IMAGE_HEIGHT, fit: "inside", withoutEnlargement: true })
-      .webp({ quality: 84, effort: 4 })
-      .toBuffer({ resolveWithObject: true });
-    if (!data.length || data.length > MAX_IMAGE_BYTES || info.width > MAX_IMAGE_WIDTH || info.height > MAX_IMAGE_HEIGHT
-      || info.width * info.height > MAX_IMAGE_PIXELS) throw imageError("The sanitized image exceeds the allowed size or dimensions.");
-    return { buffer: data, width: info.width, height: info.height, size: data.length, format: "webp", mimeType: "image/webp" };
-  } catch (error) {
-    if (error?.statusCode) throw error;
-    throw imageError("The image is malformed, unsupported, animated, or took too long to process.");
-  }
+  return { buffer: file.buffer, width: metadata.width, height: metadata.height, size: file.buffer.length, format: "webp", mimeType: "image/webp" };
 }
 
 function imageError(message) {
