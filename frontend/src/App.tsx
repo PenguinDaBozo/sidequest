@@ -22,6 +22,7 @@ import FeedbackDialog from "./components/FeedbackDialog";
 import type { Request } from "./data/requests";
 import { deliveryFields, type DeliveryFields } from "./data/requests";
 import { useAuth } from "./AuthContext";
+import { broadcastAuthLogout } from "./authSession";
 
 type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq";
 type UserSuggestion = { kerb: string; name: string; pfp?: string | null; rating: number | null };
@@ -537,8 +538,9 @@ export default function App() {
           ))}
           <div className="mt-auto">
             <button onClick={() => {
+              broadcastAuthLogout();
               const returnTo = encodeURIComponent(`${window.location.origin}/`);
-              window.location.assign(`https://sparkling-morning-a0d7.cloudflareaccess.com/cdn-cgi/access/logout?returnTo=${returnTo}`);
+              window.location.assign(`${window.location.origin}/cdn-cgi/access/logout?returnTo=${returnTo}`);
             }} className="mt-1 w-full rounded-md px-3 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">
               Sign out
             </button>

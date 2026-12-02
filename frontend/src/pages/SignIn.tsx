@@ -1,4 +1,38 @@
+import { useEffect, useState } from "react";
 import "./SignIn.css";
+
+let authNavigationStarted = false;
+
+function AuthStartLink({ className, children }: { className: string; children: string }) {
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    const resetAfterHistoryReturn = () => {
+      authNavigationStarted = false;
+      setStarting(false);
+    };
+    window.addEventListener("pageshow", resetAfterHistoryReturn);
+    return () => window.removeEventListener("pageshow", resetAfterHistoryReturn);
+  }, []);
+
+  return (
+    <a
+      className={className}
+      href="/auth/start"
+      aria-disabled={starting || undefined}
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (authNavigationStarted) return;
+        authNavigationStarted = true;
+        setStarting(true);
+        window.location.assign("/auth/start");
+      }}
+    >
+      {starting ? "Opening MIT sign-in…" : children}
+    </a>
+  );
+}
 
 function BicycleIllustration() {
   return (
@@ -41,7 +75,7 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
           <span className="landing-brand-mark" aria-hidden="true">→</span><span>sidequest</span>
         </a>
         <div className="landing-header-actions">
-          <a className="landing-header-login" href="/auth/start">Sign in</a>
+          <AuthStartLink className="landing-header-login">Sign in</AuthStartLink>
         </div>
       </header>
       <BicycleIllustration />
@@ -53,7 +87,7 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
         <h1 id="landing-title">Get paid to<br className="landing-mobile-break" /> side quest.</h1>
         <p className="landing-dialog-copy">Sign in with your verified MIT email to find, post, and complete quests.</p>
         {authIssue && <p role="alert" className="landing-auth-issue">{authIssue}</p>}
-        <a className="landing-login" href="/auth/start">Continue with MIT email</a>
+        <AuthStartLink className="landing-login">Continue with MIT email</AuthStartLink>
       </section>
       <div className="landing-ground" aria-hidden="true" />
       <footer className="landing-footer">
