@@ -49,7 +49,7 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
     All: "grid", Delivery: "truck", Moving: "arrow", "Home Help": "home", Tech: "wrench", Academic: "book",
   };
 
-  return <main className="min-h-[calc(100dvh-64px)] overflow-y-auto bg-[#F7F9F9] px-5 pb-7 pt-1 sm:px-8">
+  return <main className="min-h-[calc(100dvh-64px)] bg-[#F7F9F9] px-5 pb-7 pt-1 sm:px-8">
     <div className="mx-auto max-w-5xl">
       <div className="border-b border-[#BED8D4] pb-5">
         <div className="min-w-0 overflow-x-auto overscroll-x-contain" role="group" aria-label="Quest categories" tabIndex={0} style={{ scrollbarWidth: "thin" }}>
