@@ -86,7 +86,7 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
       <section className="landing-content" aria-labelledby="landing-title">
         <h1 id="landing-title">Get paid to<br className="landing-mobile-break" /> side quest.</h1>
         {authIssue && <p role="alert" className="landing-auth-issue">{authIssue}</p>}
-        <AuthStartLink className="landing-login">Continue with MIT email</AuthStartLink>
+        <AuthStartLink className="landing-login">Continue with Touchstone</AuthStartLink>
       </section>
       <div className="landing-ground" aria-hidden="true" />
       <footer className="landing-footer">
