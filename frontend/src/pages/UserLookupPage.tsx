@@ -209,7 +209,6 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     else if (event.key === "Escape") { setLookupQuery(""); setActiveResultIndex(-1); }
   }
 
-  const verificationText = (status?: string) => status === "verified" ? "University affiliation verified" : "University affiliation not verified by SideQuest";
   const personRow = (user: User, index: number, recent = false) => <div key={`${user.kerb}-${index}`} className="group flex min-w-0 items-center gap-3 py-3">
     <button type="button" onClick={() => void selectPerson(user)} aria-current={activeResultIndex === index && !recent ? "true" : undefined} className={`flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left transition hover:bg-[#EAF3F2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3] ${activeResultIndex === index && !recent ? "bg-[#EAF3F2]" : ""}`}>
       <Avatar initials={(user.name || user.kerb).slice(0, 1).toUpperCase()} imageUrl={user.pfp} />
@@ -240,7 +239,6 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
       </div>
       <div className="pb-6">
         <h1 className="text-3xl font-extrabold tracking-tight">{profile.name}</h1><p className="mt-1 text-slate-600">@{profile.kerb}</p>
-        <p className={`mt-2 text-sm ${profile.identityVerificationStatus === "verified" ? "text-emerald-700" : "text-amber-700"}`}>{verificationText(profile.identityVerificationStatus)}</p>
         {profile.bio ? <p className="mt-3 max-w-2xl whitespace-pre-wrap text-sm text-slate-700">{profile.bio}</p> : isOwnProfile && <button type="button" onClick={() => { setEditProfileError(""); setEditProfileOpen(true); }} className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-[#08679e]"><Icon name="plus" size={15} /> Add a bio</button>}
         <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold"><span className="text-[#2081C3]"><Icon name="star" size={15} /></span>{profile.rating == null ? "No ratings yet" : `${profile.rating.toFixed(1)} · ${profile.reviewCount} ${profile.reviewCount === 1 ? "review" : "reviews"}`}</p>{profile.rating != null && <p className="mt-1 text-xs text-slate-500">As requester: {profile.ratingAsRequester?.toFixed(1) ?? "—"} ({profile.reviewsAsRequester ?? 0}) · As acceptor: {profile.ratingAsAcceptor?.toFixed(1) ?? "—"} ({profile.reviewsAsAcceptor ?? 0})</p>}{profile.frequentTags?.length ? <p className="mt-2 text-xs text-slate-600">Often praised for: {profile.frequentTags.map(item => item.tag).join(" · ")}</p> : null}{profile.rank > 0 && <p className="mt-2 text-sm font-semibold">Community rank #{profile.rank}</p>}<p className="mt-2 text-xs text-slate-500">{profile.createdAt ? `SideQuest member since ${new Date(profile.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })}` : "SideQuest member"}</p>
       </div>
