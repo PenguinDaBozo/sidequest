@@ -37,7 +37,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     async function checkLogin() {
       try {
-        const response = await apiFetch("/api/auth-status", { signal: controller.signal });
+        // Do not follow an Access challenge from a background session check.
+        // Only the explicit /auth/start navigation may begin MIT sign-in.
+        const response = await apiFetch("/api/auth-status", { signal: controller.signal, redirect: "manual" });
         const data = await response.json().catch(() => null);
         if (!controller.signal.aborted) {
           const validStatus = typeof data?.isLoggedIn === "boolean";

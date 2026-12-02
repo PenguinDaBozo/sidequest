@@ -48,6 +48,10 @@ function questIdFromLocation() {
   return window.location.pathname.match(/^\/quests\/([0-9a-fA-F]{24})\/?$/)?.[1] ?? "";
 }
 
+function isProtectedAppPath() {
+  return /^\/(?:app|quests)(?:\/|$)/.test(window.location.pathname);
+}
+
 export default function App() {
   const [page, setPage] = useState<Page>(pageFromLocation);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -91,6 +95,11 @@ export default function App() {
     ?? requests.find((request) => String(request.id) === String(selectedRequestId))
     ?? (page === "active" ? undefined : requests[0]);
   const compactQuestHeader = page === "active" && Boolean(selectedRequest);
+
+  useEffect(() => {
+    if (checkingSession || isLoggedIn || !isProtectedAppPath()) return;
+    window.location.replace("/");
+  }, [checkingSession, isLoggedIn]);
 
   useEffect(() => {
     if (!isLoggedIn) { setIsAdmin(false); return; }
@@ -358,6 +367,9 @@ export default function App() {
   if (!isLoggedIn) {
     if (page === "help" || page === "faq") {
       return <SupportPage page={page} onNavigate={navigate} />;
+    }
+    if (isProtectedAppPath()) {
+      return <main className="sign-in"><div className="sign-in-brand"><Logo /></div><p className="sign-in-loading" role="status">Returning to the public landing page…</p></main>;
     }
     return <SignIn authIssue={authIssue} />;
   }

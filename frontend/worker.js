@@ -7,8 +7,9 @@ export default {
       return Response.redirect(new URL("/app", request.url), 302);
     }
 
-    // The public root is the landing page. Keep SPA pages behind the Worker
-    // Access policy by moving query-based app routes onto a protected path.
+    // The public root is the landing page. Move private query-based SPA pages
+    // under /app so the app can send signed-out visitors back here; APIs remain
+    // independently protected by Cloudflare Access and backend auth.
     if (pathname === "/") {
       const page = url.searchParams.get("page");
       if (page && !["help", "faq"].includes(page)) {
