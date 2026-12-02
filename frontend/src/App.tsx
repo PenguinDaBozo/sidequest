@@ -51,7 +51,7 @@ function questIdFromLocation() {
 export default function App() {
   const [page, setPage] = useState<Page>(pageFromLocation);
   const [menuOpen, setMenuOpen] = useState(false);
-  const { isLoggedIn, checkingSession, setUserName, userName, userKerb } = useAuth();
+  const { isLoggedIn, checkingSession, authIssue, setUserName, userName, userKerb } = useAuth();
   const [dropoffOpen, setDropoffOpen] = useState(false);
   const [dropoffAddress, setDropoffAddress] = useState(() => localStorage.getItem("sidequest-default-dropoff") || "Current location");
   const [dropoffCoordinates, setDropoffCoordinates] = useState<Coordinates>(selectedDropoffCoordinates);
@@ -304,7 +304,7 @@ export default function App() {
       setRouteRequest(null);
     }
     const url = new URL(window.location.href);
-    if (url.pathname.startsWith("/quests/")) url.pathname = "/";
+    if (url.pathname.startsWith("/quests/")) url.pathname = "/app";
     if (next === "map") url.searchParams.delete("page");
     else url.searchParams.set("page", next);
     window.history.pushState({ page: next }, "", `${url.pathname}${url.search}${url.hash}`);
@@ -359,7 +359,7 @@ export default function App() {
     if (page === "help" || page === "faq") {
       return <SupportPage page={page} onNavigate={navigate} />;
     }
-    return <SignIn />;
+    return <SignIn authIssue={authIssue} />;
   }
 
   return (
@@ -524,7 +524,10 @@ export default function App() {
             </button>
           ))}
           <div className="mt-auto">
-            <button onClick={() => { window.location.assign("/cdn-cgi/access/logout"); }} className="mt-1 w-full rounded-md px-3 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">
+            <button onClick={() => {
+              const returnTo = encodeURIComponent(`${window.location.origin}/`);
+              window.location.assign(`https://sparkling-morning-a0d7.cloudflareaccess.com/cdn-cgi/access/logout?returnTo=${returnTo}`);
+            }} className="mt-1 w-full rounded-md px-3 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">
               Sign out
             </button>
             <div className="flex flex-wrap items-center gap-1 border-t border-[#BED8D4] pt-2">

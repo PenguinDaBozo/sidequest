@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 type AuthContextType = {
   isLoggedIn: boolean;
   checkingSession: boolean;
+  authIssue: string;
   setIsLoggedIn: (value: boolean) => void;
   userName: string;
   setUserName: (value: string) => void;
@@ -18,23 +19,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
 
   const [checkingSession, setCheckingSession] = useState(true);
+  const [authIssue, setAuthIssue] = useState("");
   const [userName, setUserName] = useState("");
   const [userKerb, setUserKerb] = useState("");
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const isPublicRoot = window.location.pathname === "/"
+      && (!params.has("page") || params.get("page") === "help" || params.get("page") === "faq");
+    if (isPublicRoot) {
+      setIsLoggedIn(false);
+      setCheckingSession(false);
+      return;
+    }
+
     const controller = new AbortController();
 
     async function checkLogin() {
       try {
         const response = await apiFetch("/api/auth-status", { signal: controller.signal });
-        const data = response.ok ? await response.json() : null;
+        const data = await response.json().catch(() => null);
         if (!controller.signal.aborted) {
-          setIsLoggedIn(data?.isLoggedIn === true);
+          const validStatus = typeof data?.isLoggedIn === "boolean";
+          setAuthIssue(validStatus && response.ok ? "" : typeof data?.msg === "string" ? data.msg : "SideQuest couldn't verify your MIT sign-in. Try again.");
+          setIsLoggedIn(validStatus && data.isLoggedIn);
           setUserName(data?.name ?? "");
           setUserKerb(data?.kerb ?? "");
         }
       } catch {
-        if (!controller.signal.aborted) setIsLoggedIn(false);
+        if (!controller.signal.aborted) {
+          setIsLoggedIn(false);
+          setAuthIssue("SideQuest couldn't reach the sign-in service. Check your connection and try again.");
+        }
       } finally {
         if (!controller.signal.aborted) setCheckingSession(false);
       }
@@ -45,7 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ isLoggedIn, checkingSession, setIsLoggedIn, userName, setUserName, userKerb, setUserKerb }}>
+    <AuthContext.Provider value={{ isLoggedIn, checkingSession, authIssue, setIsLoggedIn, userName, setUserName, userKerb, setUserKerb }}>
       {children}
     </AuthContext.Provider>
   );

@@ -98,9 +98,23 @@ app.use("/api", async (req, res, next) => {
         const kerb = identity.email.split("@")[0];
         if (!schemas.kerb(kerb)) return res.status(403).json({ msg: "This MIT email does not map to a valid SideQuest username." });
 
-        let user = await db.users.findOne({ kerb });
-        if (user?.identityProvider === "cloudflare-access" && user.externalIdentityId && user.externalIdentityId !== identity.email) {
-            return res.status(403).json({ msg: "This account is linked to a different verified identity." });
+        const externalIdentityId = identity.subject || identity.email;
+        let user = await db.users.findOne({ identityProvider: "cloudflare-access", externalIdentityId });
+        // Accounts created before stable provider subjects were stored remain linked
+        // through the exact, already-verified MIT email that created the link.
+        if (!user && externalIdentityId !== identity.email) {
+            user = await db.users.findOne({ identityProvider: "cloudflare-access", externalIdentityId: identity.email });
+        }
+        if (!user) {
+            const usernameAccount = await db.users.findOne({ kerb });
+            if (usernameAccount) {
+                const alreadyLinkedToThisIdentity = usernameAccount.identityProvider === "cloudflare-access"
+                    && [externalIdentityId, identity.email].includes(usernameAccount.externalIdentityId);
+                if (!alreadyLinkedToThisIdentity) {
+                    return res.status(409).json({ msg: "A SideQuest account already uses this MIT username but is not linked to your verified Touchstone identity. Contact SideQuest support to link it safely." });
+                }
+                user = usernameAccount;
+            }
         }
         if (!user) {
             const now = new Date();
@@ -108,20 +122,26 @@ app.use("/api", async (req, res, next) => {
                 kerb, kerbSearch: kerb.toLowerCase(), name: identity.name || kerb, namePrefixes: [identity.name || kerb],
                 bio: "", createdAt: now, roles: [], strikes: 0, moderationStatus: "active", blocked: [], blockedUserIds: [],
                 pfp: null, interests: [], campusRegion: null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true,
+                identityProvider: "cloudflare-access", externalIdentityId,
+                verifiedUniversityIdentityId: identity.email, identityVerificationStatus: "verified", email: identity.email,
             } }, { upsert: true });
-            user = await db.users.findOne({ kerb });
+            user = await db.users.findOne({ identityProvider: "cloudflare-access", externalIdentityId });
+            if (!user) user = await db.users.findOne({ kerb });
         }
         if (!user) return res.status(503).json({ msg: "Could not prepare your SideQuest account." });
-        if (user.identityProvider !== "cloudflare-access" || user.externalIdentityId !== identity.email
-            || user.identityVerificationStatus !== "verified" || user.password || (identity.name && !user.name)) {
+        const legacyEmailLink = user.identityProvider === "cloudflare-access" && user.externalIdentityId === identity.email;
+        if (user.identityProvider !== "cloudflare-access"
+            || (user.externalIdentityId !== externalIdentityId && !legacyEmailLink)) {
+            return res.status(409).json({ msg: "A SideQuest account already uses this MIT username but is not linked to your verified Touchstone identity. Contact SideQuest support to link it safely." });
+        }
+        if (legacyEmailLink || user.identityVerificationStatus !== "verified" || (identity.name && !user.name)) {
             await db.users.updateOne({ _id: user._id }, {
                 $set: {
-                    identityProvider: "cloudflare-access", externalIdentityId: identity.email,
+                    identityProvider: "cloudflare-access", externalIdentityId,
                     verifiedUniversityIdentityId: identity.email, identityVerificationStatus: "verified",
                     email: identity.email, lastSignedInAt: new Date(),
                     ...(identity.name && !user.name ? { name: identity.name, namePrefixes: [identity.name] } : {}),
                 },
-                $unset: { password: "" },
             });
             user = await db.users.findOne({ _id: user._id });
         }

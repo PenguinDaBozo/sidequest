@@ -34,6 +34,7 @@
 .landing-login-dialog h2 { margin: .35rem 0 0; font-size: 2rem; font-weight: 800; letter-spacing: -.04em; }
 .landing-dialog-eyebrow { color: #2081c3; font-size: .72rem; font-weight: 800; letter-spacing: .16em; }
 .landing-dialog-copy { margin-top: .5rem; color: #617680; font-size: .92rem; }
+.landing-auth-issue { width: min(100%, 520px); margin: 1.25rem auto -1rem; border: 1px solid #e4b8ae; border-radius: 12px; background: #fff5f2; padding: .8rem 1rem; color: #7b3025; font-size: .9rem; line-height: 1.45; }
 .landing-dialog-close { position: absolute; top: .75rem; right: .8rem; width: 2.2rem; height: 2.2rem; border: 0; border-radius: 50%; background: #edf3f3; color: #102a3a; font-size: 1.5rem; cursor: pointer; }
 .landing-login-form { display: grid; gap: 1rem; margin-top: 1.6rem; }
 .landing-login-form > label:not(.landing-remember) { display: grid; gap: .45rem; font-size: .82rem; font-weight: 700; }

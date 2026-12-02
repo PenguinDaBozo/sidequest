@@ -33,7 +33,7 @@ function LaundryIllustration() {
   );
 }
 
-export default function SignIn() {
+export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
   return (
     <main className="landing-page">
       <header className="landing-header">
@@ -41,7 +41,7 @@ export default function SignIn() {
           <span className="landing-brand-mark" aria-hidden="true">→</span><span>sidequest</span>
         </a>
         <div className="landing-header-actions">
-          <a className="landing-header-login" href="/cdn-cgi/access/login">Sign in</a>
+          <a className="landing-header-login" href="/auth/start">Sign in</a>
         </div>
       </header>
       <BicycleIllustration />
@@ -52,7 +52,8 @@ export default function SignIn() {
       <section className="landing-content" aria-labelledby="landing-title">
         <h1 id="landing-title">Get paid to<br className="landing-mobile-break" /> side quest.</h1>
         <p className="landing-dialog-copy">Sign in with your verified MIT email to find, post, and complete quests.</p>
-        <a className="landing-login" href="/cdn-cgi/access/login">Continue with MIT email</a>
+        {authIssue && <p role="alert" className="landing-auth-issue">{authIssue}</p>}
+        <a className="landing-login" href="/auth/start">Continue with MIT email</a>
       </section>
       <div className="landing-ground" aria-hidden="true" />
       <footer className="landing-footer">

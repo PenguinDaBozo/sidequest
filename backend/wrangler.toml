@@ -8,6 +8,8 @@ keep_vars = true
 NODE_ENV = "production"
 MODERATION_MODE = "full"
 ACCESS_EMAIL_DOMAIN = "mit.edu"
+ACCESS_TEAM_DOMAIN = "https://sparkling-morning-a0d7.cloudflareaccess.com"
+ACCESS_AUD = "81acc50331e334521061f1fdf270a8b8c2497495ebf2e4250de59f493f790422"
 APP_BASE_URL = "https://sidequest-5ui.pages.dev"
 ROUTE_LOCAL_DELIVERY_MAX_KM = "5"
 
