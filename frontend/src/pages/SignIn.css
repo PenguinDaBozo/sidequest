@@ -51,8 +51,8 @@
 .landing-error { margin-top: 1.25rem; color: #7c211b; font-weight: 650; }
 .landing-footer-note { margin-top: 2.5rem; color: #174f72; font-size: .86rem; font-weight: 600; }
 .landing-object { position: absolute; z-index: 0; width: clamp(220px, 30vw, 410px); filter: drop-shadow(0 13px 0 #174f721a); }
-.landing-bike { top: 11%; left: -1.5%; width: clamp(220px, 28vw, 390px); }
-.landing-laundry { right: -1%; bottom: 8%; width: clamp(190px, 25vw, 330px); }
+.landing-bike { top: 11%; left: -1.5%; width: clamp(220px, 28vw, 390px); transform: rotate(6deg); }
+.landing-laundry { right: -1%; bottom: 8%; width: clamp(190px, 25vw, 330px); transform: rotate(18deg); }
 .landing-spark { position: absolute; z-index: 0; color: #fff8e8; font-size: 2.5rem; }
 .landing-spark-one { top: 24%; right: 19%; transform: rotate(-12deg); }
 .landing-spark-two { bottom: 24%; left: 19%; font-size: 1.5rem; }

@@ -51,8 +51,6 @@ function BicycleIllustration() {
         <circle cx="105" cy="204" r="7" /><circle cx="335" cy="204" r="7" /><circle cx="213" cy="204" r="10" />
       </g>
       <path d="m213 204 18 17m-18-17-16-18" fill="none" stroke="#102a3a" strokeWidth="5" strokeLinecap="round" />
-      <path d="M214 57c14-18 33-22 51-12m-6-13 9 15-18 2" fill="none" stroke="#fff8e8" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M53 113c-12-10-24-8-34 3m367 6c13-11 25-10 36-1" fill="none" stroke="#174f72" strokeWidth="5" strokeLinecap="round" />
     </svg>
   );
 }
