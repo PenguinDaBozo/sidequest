@@ -52,9 +52,11 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
   return <main className="min-h-[calc(100dvh-64px)] overflow-y-auto bg-[#F7F9F9] px-5 pb-7 pt-1 sm:px-8">
     <div className="mx-auto max-w-5xl">
       <div className="border-b border-[#BED8D4] pb-5">
-        <div><div className="flex flex-wrap gap-3">
-          {availableCategories.map(value => <button key={value} type="button" onClick={() => setCategory(value)} aria-pressed={category === value} className={`flex min-w-[82px] flex-col items-center gap-2 px-4 py-3 text-xs font-semibold transition ${category === value ? "text-[#08679e]" : "text-slate-600 hover:text-[#2081C3]"}`}><Icon name={categoryIcons[value]} size={22} /><span>{value === "All" ? "All quests" : value}</span></button>)}
-        </div></div>
+        <div className="min-w-0 overflow-x-auto overscroll-x-contain" role="group" aria-label="Quest categories" tabIndex={0} style={{ scrollbarWidth: "thin" }}>
+          <div className="flex w-max min-w-full flex-nowrap gap-3">
+          {availableCategories.map(value => <button key={value} type="button" onClick={() => setCategory(value)} aria-pressed={category === value} className={`flex min-w-[82px] shrink-0 flex-col items-center gap-2 px-4 py-3 text-xs font-semibold transition ${category === value ? "text-[#08679e]" : "text-slate-600 hover:text-[#2081C3]"}`}><Icon name={categoryIcons[value]} size={22} /><span>{value === "All" ? "All quests" : value}</span></button>)}
+          </div>
+        </div>
         <div className="mt-4">
           <div className="flex flex-wrap gap-2">
             {sortOptions.map(option => <button key={option.id} type="button" onClick={() => setSortBy(option.id)} aria-pressed={sortBy === option.id} className={`rounded-md border px-3 py-2 text-sm font-semibold transition ${sortBy === option.id ? "border-[#2081C3] bg-[#E5F1F3] text-[#08679e]" : "border-[#BED8D4] bg-white text-slate-600 hover:bg-[#E5F1F3]"}`}>{option.label}</button>)}
