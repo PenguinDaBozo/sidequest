@@ -7,7 +7,6 @@ import { uploadImage } from "../data/imageUpload";
 
 type User = { kerb: string; name: string; pfp?: string | null; rating: number | null; reviewCount: number; completedQuests?: number; identityVerificationStatus?: string; explanation?: string };
 type Recommendation = User;
-type DiscoveryPreferences = { interests: string[]; campusRegion: string | null; personalizedRecommendationsEnabled: boolean; publicDiscoveryEnabled: boolean };
 type Review = { id?: string; role: string; reviewedUserRole?: string; rating: number; tags: string[]; text: string; createdAt: string };
 type PublicProfile = User & {
   rank: number; postedQuests: number; completedQuests: number; confirmedPayments: number;
@@ -39,8 +38,6 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   const [lookupQuery, setLookupQuery] = useState(initialQuery);
   const [searchPage, setSearchPage] = useState(1);
   const [hasMoreResults, setHasMoreResults] = useState(false);
-  const [preferences, setPreferences] = useState<DiscoveryPreferences>({ interests: [], campusRegion: null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true });
-  const [preferencesSaving, setPreferencesSaving] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(-1);
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -64,16 +61,13 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     Promise.allSettled([
       apiFetch("/api/recommendations", { signal: controller.signal }).then(async response => { const result = await response.json().catch(() => null); if (!response.ok) throw new Error(result?.msg ?? "Could not load suggestions."); return result?.data; }),
       apiFetch("/api/users/recent", { signal: controller.signal }).then(async response => { const result = await response.json().catch(() => null); if (!response.ok) throw new Error(result?.msg ?? "Could not load recent profiles."); return result?.data ?? []; }),
-      apiFetch("/api/profile/discovery", { signal: controller.signal }).then(async response => { const result = await response.json().catch(() => null); if (!response.ok) throw new Error(result?.msg ?? "Could not load discovery settings."); return result?.data; }),
     ])
-      .then(([recommendationsResult, recentResult, preferencesResult]) => {
+      .then(([recommendationsResult, recentResult]) => {
         if (controller.signal.aborted) return;
         if (recommendationsResult.status === "fulfilled") setRecommendations(recommendationsResult.value?.recommendations ?? []);
         else setError(recommendationsResult.reason instanceof Error ? recommendationsResult.reason.message : "Could not load suggestions.");
         if (recentResult.status === "fulfilled") setRecentUsers(recentResult.value);
         else setError(recentResult.reason instanceof Error ? recentResult.reason.message : "Could not load recent profiles.");
-        if (preferencesResult.status === "fulfilled" && preferencesResult.value) setPreferences(preferencesResult.value);
-        else if (preferencesResult.status === "rejected") setError(preferencesResult.reason instanceof Error ? preferencesResult.reason.message : "Could not load discovery settings.");
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -176,17 +170,6 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     await openProfile(user.kerb);
   }
 
-  async function savePreferences(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setPreferencesSaving(true); setError("");
-    try {
-      const response = await apiFetch("/api/profile/discovery", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(preferences) });
-      const result = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(result?.msg ?? "Could not save discovery settings.");
-      const refresh = await apiFetch("/api/recommendations"); const updated = await refresh.json().catch(() => null); if (refresh.ok) setRecommendations(updated?.data?.recommendations ?? []);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save discovery settings."); }
-    finally { setPreferencesSaving(false); }
-  }
-
   async function removeRecent(kerb: string) {
     const response = await apiFetch(`/api/users/recent/${encodeURIComponent(kerb)}`, { method: "DELETE" });
     if (response.ok) setRecentUsers(current => current.filter(user => user.kerb !== kerb));
@@ -195,10 +178,6 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   async function clearRecent() {
     const response = await apiFetch("/api/users/recent", { method: "DELETE" });
     if (response.ok) setRecentUsers([]);
-  }
-
-  function toggleInterest(interest: string) {
-    setPreferences(current => ({ ...current, interests: current.interests.includes(interest) ? current.interests.filter(item => item !== interest) : [...current.interests, interest] }));
   }
 
   function handleSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
@@ -257,13 +236,6 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     {lookupQuery.trim().length >= 2 ? <section id="people-results" aria-label="Search results" className="mt-5"><h2 className="mb-1 text-sm font-semibold text-slate-700">Search results</h2>{searching && !searchResults.length && <p role="status" className="py-5 text-sm text-slate-500">Searching…</p>}{!searching && searchResults.length === 0 && !error && <p className="py-5 text-sm text-slate-500">No people found.</p>}{searchResults.map((user, index) => personRow(user, index))}{hasMoreResults && <button type="button" onClick={() => void loadMoreResults()} disabled={searching} className="mt-2 w-full rounded-lg py-3 text-sm font-semibold text-[#08679e] hover:bg-[#EAF3F2] disabled:opacity-60">{searching ? "Loading…" : "Load more"}</button>}</section> : <>
       {recentUsers.length > 0 && <section className="mt-5" aria-labelledby="recent-searches-heading"><div className="mb-1 flex items-center justify-between"><h2 id="recent-searches-heading" className="text-sm font-semibold text-slate-700">Recent searches</h2><button type="button" onClick={() => void clearRecent()} className="text-xs font-medium text-slate-500 hover:text-[#08679e]">Clear all</button></div>{recentUsers.map((user, index) => personRow(user, index, true))}</section>}
       <section id="people-results" aria-labelledby="suggested-heading" className="mt-5"><div className="mb-1 flex items-center justify-between"><h2 id="suggested-heading" className="text-sm font-semibold text-slate-700">Suggested for you</h2><span className="text-xs text-slate-500">Top 5</span></div>{loading ? <p role="status" className="py-5 text-sm text-slate-500">Finding people…</p> : recommendations.length ? recommendations.slice(0, 5).map((user, index) => personRow(user, index)) : !error && <p className="py-5 text-sm text-slate-500">No suggestions yet.</p>}</section>
-      <details className="mt-5 rounded-lg border-t border-[#DCE7E5] pt-3"><summary className="cursor-pointer text-xs font-medium text-slate-500 hover:text-[#08679e]">Personalize suggestions</summary><form onSubmit={event => void savePreferences(event)} className="mt-3 grid gap-4 rounded-xl bg-white p-4">
-        <fieldset><legend className="text-sm font-semibold text-slate-700">Interests (optional)</legend><div className="mt-2 flex flex-wrap gap-2">{["Programming", "Electronics", "Engineering", "Design", "Fitness", "Gaming", "Photography", "Music", "Food", "Tutoring", "Delivery and errands"].map(interest => <label key={interest} className={`cursor-pointer rounded-full border px-3 py-1.5 text-xs ${preferences.interests.includes(interest) ? "border-[#2081C3] bg-[#EAF3F2] text-[#08679e]" : "border-[#BED8D4] text-slate-600"} ${preferences.interests.length >= 10 && !preferences.interests.includes(interest) ? "cursor-not-allowed opacity-50" : ""}`}><input type="checkbox" checked={preferences.interests.includes(interest)} disabled={preferences.interests.length >= 10 && !preferences.interests.includes(interest)} onChange={() => void toggleInterest(interest)} className="sr-only" />{interest}</label>)}</div><p className="mt-1 text-xs text-slate-500">Choose up to 10.</p></fieldset>
-        <label className="grid gap-1 text-sm font-semibold text-slate-700">Campus area (optional)<select value={preferences.campusRegion ?? ""} onChange={event => setPreferences(current => ({ ...current, campusRegion: event.target.value || null }))} className="rounded-lg border border-[#BED8D4] bg-white px-3 py-2 font-normal"><option value="">Not set</option>{["MIT campus", "Kendall Square", "Central Square", "Harvard Square"].map(region => <option key={region} value={region}>{region}</option>)}</select></label>
-        <label className="flex items-start gap-2 text-sm text-slate-600"><input type="checkbox" checked={preferences.personalizedRecommendationsEnabled} onChange={event => setPreferences(current => ({ ...current, personalizedRecommendationsEnabled: event.target.checked }))} className="mt-1" />Personalize recommendations using my selected interests and campus area</label>
-        <label className="flex items-start gap-2 text-sm text-slate-600"><input type="checkbox" checked={preferences.publicDiscoveryEnabled} onChange={event => setPreferences(current => ({ ...current, publicDiscoveryEnabled: event.target.checked }))} className="mt-1" />Allow my profile to appear in search and suggestions</label>
-        <button type="submit" disabled={preferencesSaving} className="justify-self-start rounded-lg bg-[#08679e] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">{preferencesSaving ? "Saving…" : "Save preferences"}</button>
-      </form></details>
     </>}
   </section></main>;
 }
