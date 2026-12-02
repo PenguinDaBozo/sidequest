@@ -13,3 +13,77 @@ body,
 body {
   font-family: Arial, sans-serif;
 }
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  background: #101c23;
+  color: #edf4f7;
+}
+
+html[data-theme="dark"] body,
+html[data-theme="dark"] #root {
+  background-color: #101c23;
+  color: #edf4f7;
+}
+
+html[data-theme="dark"] [class~="bg-[#F7F9F9]"],
+html[data-theme="dark"] [class~="bg-white"] {
+  background-color: #172730;
+}
+
+html[data-theme="dark"] [class~="bg-[#E5F1F3]"],
+html[data-theme="dark"] [class~="bg-[#EAF3F2]"],
+html[data-theme="dark"] [class~="bg-slate-100"],
+html[data-theme="dark"] [class~="hover:bg-[#EAF3F2]"]:hover {
+  background-color: #203b45;
+}
+
+html[data-theme="dark"] [class~="text-[#102A3A]"],
+html[data-theme="dark"] [class~="hover:text-[#102A3A]"]:hover,
+html[data-theme="dark"] [class~="text-slate-700"],
+html[data-theme="dark"] [class~="text-slate-800"] {
+  color: #edf4f7;
+}
+
+html[data-theme="dark"] [class~="text-slate-600"],
+html[data-theme="dark"] [class~="text-slate-500"],
+html[data-theme="dark"] [class~="text-slate-400"],
+html[data-theme="dark"] [class~="text-[#465f86]"],
+html[data-theme="dark"] [class~="text-[#496A9A]"],
+html[data-theme="dark"] [class~="text-[#365d9a]"] {
+  color: #afc2cc;
+}
+
+html[data-theme="dark"] [class~="text-[#08679e]"] {
+  color: #67b9e6;
+}
+
+html[data-theme="dark"] [class~="border-[#BED8D4]"],
+html[data-theme="dark"] [class~="border-[#D8DEDE]"],
+html[data-theme="dark"] [class~="border-neutral-200"],
+html[data-theme="dark"] [class~="border-neutral-300"],
+html[data-theme="dark"] [class~="border-slate-300"] {
+  border-color: #37515d;
+}
+
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  color: #edf4f7;
+  background-color: #12222b;
+  border-color: #37515d;
+}
+
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+  color: #9eb2bd;
+}
+
+html[data-theme="dark"] option {
+  color: #edf4f7;
+  background-color: #172730;
+}
+
+html[data-theme="dark"] .leaflet-tile {
+  filter: brightness(.78) invert(.84) hue-rotate(180deg) saturate(.72);
+}
