@@ -216,7 +216,7 @@ export default function ExploreTasks({
         </aside>
       )}
       {requestOpen && selectedRequest && !clusterRequests && (
-        <div className="fixed inset-x-0 bottom-0 top-16 z-40 flex items-center justify-center bg-[#102A3A]/35 p-3 sm:p-4">
+        <div className="fixed inset-x-0 bottom-0 top-16 z-40 flex items-center justify-center bg-[#102A3A]/35 p-3 sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) { setRequestOpen(false); setSelectedRequestId(""); } }}>
         <section
           ref={requestPanelRef}
           role="dialog"

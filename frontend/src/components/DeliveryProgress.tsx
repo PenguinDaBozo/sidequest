@@ -164,7 +164,7 @@ export default function DeliveryProgress({ quest, requester, helper, route, getL
       </div>}
     </div>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    <dialog ref={dialog} className="fixed inset-0 m-auto w-[min(92vw,28rem)] rounded-xl bg-white p-5 text-[#102A3A] shadow-xl backdrop:bg-[#102A3A]/55" aria-labelledby="delivery-confirm-title">
+    <dialog ref={dialog} onClick={event => { if (event.target === event.currentTarget && !busy) dialog.current?.close(); }} className="fixed inset-0 m-auto w-[min(92vw,28rem)] rounded-xl bg-white p-5 text-[#102A3A] shadow-xl backdrop:bg-[#102A3A]/55" aria-labelledby="delivery-confirm-title">
       <form className="grid gap-3" onSubmit={event => {
         event.preventDefault();
         if (dialogVersion.current !== quest.deliveryVersion || (dialogMode === "correction" ? !canCorrect : !canAdvance || (!pickingUp && index !== 4))) {

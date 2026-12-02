@@ -210,7 +210,7 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
     }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
   }
 
-  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#102A3A]/35 p-4" onMouseDown={event => { if (!detail && event.target === event.currentTarget) onClose(); }}>
+  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#102A3A]/35 p-4" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section role="dialog" aria-modal="true" aria-labelledby="dropoff-title" className="dropoff-drawer flex h-[min(760px,calc(100dvh-2rem))] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#BED8D4] bg-[#F7F9F9] text-[#102A3A] shadow-2xl">
       <header className="flex items-center justify-between border-b border-[#BED8D4] px-5 py-4">
         <div className="flex items-center gap-3">{detail && <button type="button" onClick={() => { setDetail(null); setError(""); }} aria-label="Back to saved addresses" className="rounded-[5px] p-2 hover:bg-[#BED8D4]/40"><Icon name="arrow" /></button>}<h2 id="dropoff-title" className="text-xl font-extrabold">{detail ? "Address details" : "Drop-off location"}</h2></div>
