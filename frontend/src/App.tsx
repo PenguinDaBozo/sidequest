@@ -504,7 +504,7 @@ export default function App() {
         <div className="flex h-[calc(100%-80px)] flex-col overflow-y-auto px-4 pb-[5px] pt-5">
           {[
             { label: "Quests", icon: "location" as const, target: "requests" as const },
-            { label: "Map", icon: "location" as const, target: "map" as const },
+            { label: "Map", icon: "map" as const, target: "map" as const },
             { label: "My quests", icon: "bolt" as const, target: "my-quests" as const },
             { label: "Messages", icon: "chat" as const, target: null },
             { label: "Search users", icon: "search" as const, target: "users" as const },

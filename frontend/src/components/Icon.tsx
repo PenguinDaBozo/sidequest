@@ -13,6 +13,7 @@ export type IconName =
   | "grid"
   | "home"
   | "location"
+  | "map"
   | "menu"
   | "minus"
   | "plus"
@@ -58,6 +59,7 @@ export default function Icon({ name, size = 20 }: { name: IconName; size?: numbe
         <circle cx="12" cy="10" r="2.5" />
       </>
     ),
+    map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z" /><path d="M9 3v15M15 6v15" /></>,
     menu: <path d="M4 7h16M4 12h16M4 17h16" />,
     minus: <path d="M5 12h14" />,
     plus: <path d="M12 5v14M5 12h14" />,
