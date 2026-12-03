@@ -274,6 +274,10 @@ function duplicateKey(error) {
     return error;
 }
 
+function isConcurrentWriteConflict(error) {
+    return /CHECK constraint failed:\s*ok\s*=\s*1/i.test(String(error?.message ?? ""));
+}
+
 class D1Session {
     constructor(client) {
         this.client = client;
@@ -502,9 +506,18 @@ class D1Database {
         }
     }
     async atomic(callback) {
-        const session = new D1Session(this);
-        try { return await session.withTransaction(() => callback(session)); }
-        catch (error) { throw duplicateKey(error); }
+        const maxConflictRetries = 5;
+        for (let attempt = 0; ; attempt++) {
+            const session = new D1Session(this);
+            try { return await session.withTransaction(() => callback(session)); }
+            catch (error) {
+                if (isConcurrentWriteConflict(error) && attempt < maxConflictRetries) {
+                    await new Promise(resolve => setTimeout(resolve, Math.min(10 * (2 ** attempt), 80)));
+                    continue;
+                }
+                throw duplicateKey(error);
+            }
+        }
     }
     async commit(session) {
         const statements = [this.binding.prepare("DELETE FROM sidequest_write_guards")];
