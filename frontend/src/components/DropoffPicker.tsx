@@ -11,7 +11,6 @@ import "./DropoffPicker.css";
 type BuildingType = "House" | "Apartment" | "Office" | "Hotel" | "Other";
 export type SavedAddress = { id: string; address: string; label: string; instructions: string; buildingType: BuildingType; lat?: number; lng?: number; provider?: string; providerPlaceId?: string; buildingName?: string; roomNumber?: string; suggestionTitle?: string; suggestionSubtitle?: string };
 type PhotonFeature = { geometry?: { coordinates?: [number, number] }; properties?: { name?: string; ref?: string; osm_value?: string; housenumber?: string; street?: string; district?: string; city?: string; county?: string; state?: string; postcode?: string; country?: string; osm_id?: number; osm_type?: string } };
-type ReverseGeoResult = { display_name?: string; lat?: string; lon?: string };
 type Props = { onClose: () => void; onSelectAddress: (address: SavedAddress | null) => void };
 const STORAGE_KEY = "sidequest-saved-dropoffs";
 const BUILDING_TYPES: BuildingType[] = ["House", "Apartment", "Office", "Hotel", "Other"];
@@ -193,21 +192,38 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
     navigator.geolocation.getCurrentPosition(async position => {
       try {
         const { latitude, longitude } = position.coords;
-        const response = await apiFetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`, { headers: { Accept: "application/json" } });
-        if (!response.ok) throw new Error("Could not find an address for your current location.");
-        const result: ReverseGeoResult = await response.json();
-        const address: SavedAddress = { id: crypto.randomUUID(), address: result.display_name, label: "Current location", instructions: "", buildingType: "Other", lat: latitude, lng: longitude };
-        setQuery(result.display_name);
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error("Your device returned an invalid location. Try again or search for an address.");
+        let displayAddress = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+        let buildingName: string | undefined;
+        try {
+          const params = new URLSearchParams({ lat: String(latitude), lon: String(longitude), lang: "en" });
+          const response = await apiFetch(`https://photon.komoot.io/reverse?${params.toString()}`, { headers: { Accept: "application/geo+json, application/json" } });
+          if (response.ok) {
+            const result: { features?: PhotonFeature[] } = await response.json();
+            const properties = result.features?.[0]?.properties;
+            const street = [properties?.housenumber, properties?.street].filter(Boolean).join(" ");
+            const locality = [properties?.district, properties?.city, properties?.county, properties?.state, properties?.postcode, properties?.country]
+              .filter((part, index, parts): part is string => Boolean(part) && parts.indexOf(part) === index).join(", ");
+            const place = properties?.name || street;
+            if (place || locality) displayAddress = [place, locality].filter(Boolean).join(", ");
+            buildingName = properties?.name || undefined;
+          }
+        } catch {
+          // Coordinates are enough to select a location if reverse geocoding is unavailable.
+        }
+        const address: SavedAddress = { id: crypto.randomUUID(), address: displayAddress, label: "Current location", instructions: "", buildingType: "Other", lat: latitude, lng: longitude, ...(buildingName ? { buildingName } : {}) };
+        setQuery(displayAddress);
         openEditor(address);
-      } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not find your current address."); }
+      } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not use your current location. Try again or search for an address."); }
       finally { setLocationBusy(false); }
     }, reason => {
       setLocationBusy(false);
-      if (reason.code === reason.TIMEOUT) { setError(""); return; }
       setError(reason.code === reason.PERMISSION_DENIED
         ? "Location permission was denied. Allow location access in your browser settings, or search for an address."
-        : "Your device location is unavailable. Turn on Location Services or search for an address.");
-    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+        : reason.code === reason.TIMEOUT
+          ? "Your browser could not find your location in time. Allow location access and turn on device Location Services, then try again."
+          : "Your device could not provide a location. Turn on Location Services or search for an address.");
+    }, { enableHighAccuracy: false, timeout: 25000, maximumAge: 120000 });
   }
 
   return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#102A3A]/35 p-4" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
