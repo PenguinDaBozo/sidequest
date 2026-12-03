@@ -9,6 +9,8 @@ const { INTERESTS, CAMPUS_REGIONS, normalizeSearchQuery, escapeRegex, prioritize
 const MAX_USER_IMAGE_STORAGE_BYTES = configuredByteLimit(process.env.MAX_USER_IMAGE_STORAGE_BYTES, 100 * 1024 * 1024, 5 * 1024 * 1024, 2 * 1024 * 1024 * 1024);
 const MAX_GLOBAL_IMAGE_STORAGE_BYTES = configuredByteLimit(process.env.MAX_GLOBAL_IMAGE_STORAGE_BYTES, 5 * 1024 * 1024 * 1024, 50 * 1024 * 1024, 100 * 1024 * 1024 * 1024);
 const ACTIVE_TRANSACTION_STATES = ["in_progress", "pending_review", "awaiting_payment", "payment_sent"];
+const MAX_ACTIVE_ACCEPTED_QUESTS = 3;
+const ACTIVE_ACCEPTED_QUEST_STATES = [...ACTIVE_TRANSACTION_STATES, "disputed", 1, 2];
 const PAYMENT_METHODS = ["Cash", "PayPal", "Venmo", "Cash App", "Zelle", "Other"];
 const DISPUTE_REASONS = ["Requester failed to pay", "Completer failed to complete the quest", "Quest requirements were misrepresented", "Payment amount was incorrect", "Harassment or inappropriate behavior", "Other"];
 const REVIEW_REPORT_REASONS = ["Harassment", "Spam", "Inappropriate content", "Other"];
@@ -491,54 +493,70 @@ class DBController {
         const helperId = actorIdentity(helper).userId;
         const requestId = new ObjectId(id);
         const candidate = await this.requests.findOne({ _id: requestId, deletedAt: null });
-            const now = new Date();
+        const now = new Date();
         if (!candidate || (candidate.moderationStatus ?? "approved") !== "approved" || (candidate.requester === helperKerb && (!candidate.requesterId || String(candidate.requesterId) === helperId)) || !canAccept(candidate.status, requestExpiry(candidate), now.getTime())) return null;
-        const result = await this.client.withSession(session => session.withTransaction(async () => {
-            const helperSelector = schemas.objectId(helperId) ? { _id: new ObjectId(helperId) } : { kerb: helperKerb };
-            const helperUser = await this.users.findOneAndUpdate(helperSelector, { $inc: { questActivityVersion: 1 } }, { session, returnDocument: "after" });
-            if (!helperUser || helperUser.moderationStatus === "permanently_suspended" || (helperUser.moderationStatus === "suspended" && (!helperUser.suspendedUntil || helperUser.suspendedUntil > new Date()))) return null;
-            if (candidate.requesterId && String(candidate.requesterId) === String(helperUser._id)) return null;
-            if (await this.isBlockedEitherWay({ userId: candidate.requesterId ? String(candidate.requesterId) : "", kerb: candidate.requester }, { userId: String(helperUser._id), kerb: helperKerb }, session)) return null;
-            const acceptanceTime = new Date();
-            const filter = { _id: requestId, helper: null, deletedAt: null, moderationStatus: { $in: ["approved", null] } };
-            if (candidate.end != null) filter.end = { $gt: acceptanceTime.toISOString() };
-            if (candidate.expiresAt) filter.expiresAt = { $gt: acceptanceTime };
-            if (candidate.end == null && !candidate.expiresAt && candidate.createdAt) filter.createdAt = candidate.createdAt;
-            else if (candidate.createdAt) filter.createdAt = candidate.createdAt;
-            if (candidate.status == null) filter.status = { $in: [null, 0, "open"] };
-            else filter.status = candidate.status;
-            const snapshot = {
-                title: candidate.title ?? candidate.description,
-                description: candidate.description,
-                category: candidate.category,
-                rewardCents: Number.isSafeInteger(candidate.rewardCents) ? candidate.rewardCents : Math.round(Number(candidate.pay ?? 0) * 100),
-                pickup: candidate.pickup ?? "",
-                dropoff: candidate.dropoff ?? "",
-                start: candidate.start ?? null,
-                deadline: candidate.end ?? null,
-                acceptedAt: acceptanceTime,
-                paymentMethod: PAYMENT_METHODS.includes(candidate.paymentMethod)
-                    ? candidate.paymentMethod
-                    : PAYMENT_METHODS.includes(helperUser?.preferredPaymentMethod) ? helperUser.preferredPaymentMethod : null,
-                paymentInstructions: sanitizeText(helperUser?.paymentInstructions, 160),
-            };
-            const updated = await this.requests.findOneAndUpdate(filter, {
-                $set: { helper: helperKerb, helperId: helperUser._id, status: "in_progress", questStage: 0, acceptedAt: acceptanceTime, agreementSnapshot: snapshot, locationSharingEnabled: false,
-                    ...(isDelivery(candidate) ? { deliveryStage: "accepted", deliveryMilestones: { accepted: acceptanceTime } } : {}) },
-                ...(isDelivery(candidate) ? { $inc: { deliveryVersion: 1 } } : {}),
-                $unset: { helperLocation: "" },
-                $push: {
-                    statusHistory: { from: "open", to: "in_progress", by: helperKerb, at: acceptanceTime },
-                    ...(isDelivery(candidate) ? { deliveryAudit: { assignment: acceptanceTime, action: "accept", from: null, to: "accepted", by: helperKerb, at: acceptanceTime } } : {}),
-                },
-            }, { session, returnDocument: "after" });
-            if (updated && isDelivery(updated)) {
-                await this.addNotificationOnce({ userId: String(updated.requesterId ?? ""), kerb: updated.requester },
-                    { type: "accepted", title: "Quest accepted", message: "Your delivery quest has been accepted.", requestId: id },
-                    `delivery:${id}:${acceptanceTime.getTime()}:accepted`, session);
-            }
-            return updated;
-        }));
+        let result;
+        try {
+            result = await this.client.withSession(session => session.withTransaction(async () => {
+                const helperSelector = schemas.objectId(helperId) ? { _id: new ObjectId(helperId) } : { kerb: helperKerb };
+                const helperUser = await this.users.findOneAndUpdate(helperSelector, { $inc: { questActivityVersion: 1 } }, { session, returnDocument: "after" });
+                if (!helperUser || helperUser.moderationStatus === "permanently_suspended" || (helperUser.moderationStatus === "suspended" && (!helperUser.suspendedUntil || helperUser.suspendedUntil > new Date()))) return null;
+                if (candidate.requesterId && String(candidate.requesterId) === String(helperUser._id)) return null;
+                if (await this.isBlockedEitherWay({ userId: candidate.requesterId ? String(candidate.requesterId) : "", kerb: candidate.requester }, { userId: String(helperUser._id), kerb: helperKerb }, session)) return null;
+                const activeQuests = await this.requests.find({ $and: [
+                    identityClause({ userId: String(helperUser._id), kerb: helperKerb }, "helperId", "helper"),
+                    { status: { $in: ACTIVE_ACCEPTED_QUEST_STATES } },
+                    { deletedAt: null },
+                ] }, { session }).limit(MAX_ACTIVE_ACCEPTED_QUESTS).toArray();
+                if (activeQuests.length >= MAX_ACTIVE_ACCEPTED_QUESTS) {
+                    const limitError = new Error("Active accepted quest limit reached.");
+                    limitError.code = "ACTIVE_QUEST_LIMIT";
+                    throw limitError;
+                }
+                const acceptanceTime = new Date();
+                const filter = { _id: requestId, helper: null, deletedAt: null, moderationStatus: { $in: ["approved", null] } };
+                if (candidate.end != null) filter.end = { $gt: acceptanceTime.toISOString() };
+                if (candidate.expiresAt) filter.expiresAt = { $gt: acceptanceTime };
+                if (candidate.end == null && !candidate.expiresAt && candidate.createdAt) filter.createdAt = candidate.createdAt;
+                else if (candidate.createdAt) filter.createdAt = candidate.createdAt;
+                if (candidate.status == null) filter.status = { $in: [null, 0, "open"] };
+                else filter.status = candidate.status;
+                const snapshot = {
+                    title: candidate.title ?? candidate.description,
+                    description: candidate.description,
+                    category: candidate.category,
+                    rewardCents: Number.isSafeInteger(candidate.rewardCents) ? candidate.rewardCents : Math.round(Number(candidate.pay ?? 0) * 100),
+                    pickup: candidate.pickup ?? "",
+                    dropoff: candidate.dropoff ?? "",
+                    start: candidate.start ?? null,
+                    deadline: candidate.end ?? null,
+                    acceptedAt: acceptanceTime,
+                    paymentMethod: PAYMENT_METHODS.includes(candidate.paymentMethod)
+                        ? candidate.paymentMethod
+                        : PAYMENT_METHODS.includes(helperUser?.preferredPaymentMethod) ? helperUser.preferredPaymentMethod : null,
+                    paymentInstructions: sanitizeText(helperUser?.paymentInstructions, 160),
+                };
+                const updated = await this.requests.findOneAndUpdate(filter, {
+                    $set: { helper: helperKerb, helperId: helperUser._id, status: "in_progress", questStage: 0, acceptedAt: acceptanceTime, agreementSnapshot: snapshot, locationSharingEnabled: false,
+                        ...(isDelivery(candidate) ? { deliveryStage: "accepted", deliveryMilestones: { accepted: acceptanceTime } } : {}) },
+                    ...(isDelivery(candidate) ? { $inc: { deliveryVersion: 1 } } : {}),
+                    $unset: { helperLocation: "" },
+                    $push: {
+                        statusHistory: { from: "open", to: "in_progress", by: helperKerb, at: acceptanceTime },
+                        ...(isDelivery(candidate) ? { deliveryAudit: { assignment: acceptanceTime, action: "accept", from: null, to: "accepted", by: helperKerb, at: acceptanceTime } } : {}),
+                    },
+                }, { session, returnDocument: "after" });
+                if (updated && isDelivery(updated)) {
+                    await this.addNotificationOnce({ userId: String(updated.requesterId ?? ""), kerb: updated.requester },
+                        { type: "accepted", title: "Quest accepted", message: "Your delivery quest has been accepted.", requestId: id },
+                        `delivery:${id}:${acceptanceTime.getTime()}:accepted`, session);
+                }
+                return updated;
+            }));
+        } catch (error) {
+            if (error?.code === "ACTIVE_QUEST_LIMIT") return { limitReached: true, limit: MAX_ACTIVE_ACCEPTED_QUESTS };
+            throw error;
+        }
         return result;
     }
 

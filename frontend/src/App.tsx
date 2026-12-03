@@ -95,6 +95,8 @@ export default function App() {
   const selectedRequest = (page === "active" && String(routeRequest?.id) === String(selectedRequestId) ? routeRequest : null)
     ?? requests.find((request) => String(request.id) === String(selectedRequestId))
     ?? (page === "active" ? undefined : requests[0]);
+  const activeAcceptedQuestCount = requests.filter(request => request.helper === userKerb
+    && ["in_progress", "pending_review", "awaiting_payment", "payment_sent", "disputed"].includes(request.status ?? "open")).length;
   const compactQuestHeader = page === "active" && Boolean(selectedRequest);
 
   useEffect(() => {
@@ -588,6 +590,7 @@ export default function App() {
     stage={stage}
     setStage={setStage}
     currentKerb={userKerb}
+    activeAcceptedQuestCount={activeAcceptedQuestCount}
     onBack={() => { if (window.history.state?.previousURL) window.history.back(); else navigate("map"); }}
     onAccept={() => { void acceptSelectedQuest(); }}
     onEdit={() => { setQuestToEditId(String(selectedRequest.id)); navigate("my-quests"); }}

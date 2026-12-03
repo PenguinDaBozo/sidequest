@@ -949,6 +949,13 @@ function initializeApi(runtimeEnv = {}) {
             if (typeof _id !== "string" || !schemas.objectId(_id)) return res.status(400).json({ result: "fail", msg: "Invalid request ID" });
             const request = await db.getRequestById(_id);
             const connected = await db.connectRequest(_id, req.auth);
+            if (connected?.limitReached) return res.status(409).json({
+                result: "fail",
+                code: "ACTIVE_QUEST_LIMIT",
+                msg: `You can have up to ${connected.limit} active accepted quests at a time. Finish or resolve one before accepting another.`,
+                activeQuestCount: connected.limit,
+                activeQuestLimit: connected.limit,
+            });
             if (!connected) return res.status(409).json({ result: "fail", msg: "This quest is unavailable, expired, or blocked between these users." });
             if (!deliveryPolicy.isDelivery(connected)) queueNotification("Could not save quest acceptance notification", request?.requester, {
                 type: "accepted", title: "Quest accepted", message: `${req.user.name || req.user.kerb} accepted “${request.description}”.`, requestId: _id,
