@@ -331,7 +331,7 @@ export default function App() {
   }
 
   async function acceptSelectedQuest() {
-    if (!selectedRequest || !window.confirm("Accept this quest?")) return;
+    if (!selectedRequest) return;
     try {
       const response = await apiFetch("/api/connect-request", {
         method: "POST", headers: { "Content-Type": "application/json" },
