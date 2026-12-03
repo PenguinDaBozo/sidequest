@@ -11,6 +11,7 @@ import "./ExploreTasks.css";
 type Props = {
   requests: Request[];
   query: string;
+  currentKerb: string;
   selectedRequestId: string | number;
   setSelectedRequestId: (id: string | number) => void;
   onViewQuest: (id: string | number) => void;
@@ -19,6 +20,7 @@ type Props = {
 export default function ExploreTasks({
   requests,
   query,
+  currentKerb,
   selectedRequestId,
   setSelectedRequestId,
   onViewQuest,
@@ -42,15 +44,17 @@ export default function ExploreTasks({
 
   const visibleRequests = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return requests.filter(
-      (request) => (request.status ?? "open") === "open" && !request.expired &&
+    return requests.filter(request => {
+      const status = request.status ?? "open";
+      const acceptedByMe = status === "in_progress" && request.helper === currentKerb;
+      return (status === "open" && !request.expired || acceptedByMe) &&
       (
         (!normalized ||
           request.title.toLowerCase().includes(normalized) ||
           request.category.toLowerCase().includes(normalized) || request.description.toLowerCase().includes(normalized))
-      )
-    );
-  }, [requests, query]);
+      );
+    });
+  }, [requests, query, currentKerb]);
 
   // Create the map once.
   useEffect(() => {
@@ -100,12 +104,49 @@ export default function ExploreTasks({
       if (typeof request.lat !== "number" || typeof request.lng !== "number" || !Number.isFinite(request.lat) || !Number.isFinite(request.lng)) return [];
       return [{ request, point: map.project([request.lat, request.lng], map.getZoom()) }];
     });
+    const acceptedByMe = positioned.filter(item => item.request.status === "in_progress" && item.request.helper === currentKerb);
+    const available = positioned.filter(item => !(item.request.status === "in_progress" && item.request.helper === currentKerb));
     const groups: typeof positioned[] = [];
-    positioned.forEach(item => {
+    available.forEach(item => {
       const group = groups.find(current => current.some(member => member.point.distanceTo(item.point) < 52));
       if (group) group.push(item);
       else groups.push([item]);
     });
+
+    const addRequestMarker = (request: Request, accepted = false) => {
+      const countLabel = document.createElement("span");
+      countLabel.className = "sidequest-marker__count" + (request.id === selectedRequestId ? " is-selected" : "");
+      countLabel.textContent = "1";
+
+      const stem = document.createElement("span");
+      stem.className = "sidequest-marker__stem";
+
+      const markerContent = document.createElement("div");
+      markerContent.append(countLabel, stem);
+
+      const marker = L.marker([request.lat!, request.lng!], {
+        bubblingMouseEvents: false,
+        zIndexOffset: accepted ? 1300 : 0,
+        icon: L.divIcon({
+          className: accepted ? "sidequest-marker sidequest-marker--accepted" : "sidequest-marker",
+          html: markerContent,
+          iconSize: [70, 48],
+          iconAnchor: [35, 44],
+        }),
+        title: accepted ? `${request.title} (accepted by you)` : request.title,
+        alt: accepted ? "Quest you accepted" : "1 quest near this location",
+      })
+        .addTo(map)
+        .on("click", () => {
+          setClusterRequests([request]);
+          setSelectedRequestId(request.id);
+          setRequestOpen(true);
+        });
+
+      markers.push(marker);
+    };
+
+    acceptedByMe.forEach(({ request }) => addRequestMarker(request, true));
 
     groups.forEach(group => {
       const request = group[0].request;
@@ -127,43 +168,13 @@ export default function ExploreTasks({
         return;
       }
 
-      const countLabel = document.createElement("span");
-      countLabel.className =
-        "sidequest-marker__count" +
-        (request.id === selectedRequestId ? " is-selected" : "");
-      countLabel.textContent = "1";
-
-      const stem = document.createElement("span");
-      stem.className = "sidequest-marker__stem";
-
-      const markerContent = document.createElement("div");
-      markerContent.append(countLabel, stem);
-
-      const marker = L.marker([request.lat, request.lng], {
-        bubblingMouseEvents: false,
-        icon: L.divIcon({
-          className: "sidequest-marker",
-          html: markerContent,
-          iconSize: [70, 48],
-          iconAnchor: [35, 44],
-        }),
-        title: request.title,
-        alt: "1 quest near this location",
-      })
-        .addTo(map)
-        .on("click", () => {
-          setClusterRequests([request]);
-          setSelectedRequestId(request.id);
-          setRequestOpen(true);
-        });
-
-      markers.push(marker);
+      addRequestMarker(request);
     });
 
     return () => {
       markers.forEach((marker) => marker.remove());
     };
-  }, [visibleRequests, selectedRequestId, setSelectedRequestId, mapViewVersion]);
+  }, [visibleRequests, selectedRequestId, setSelectedRequestId, mapViewVersion, currentKerb]);
 
   return (
     <main className="explore-layout relative isolate overflow-hidden">

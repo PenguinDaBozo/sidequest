@@ -21,6 +21,19 @@
   white-space: nowrap;
   box-shadow: 0 2px 6px #102a3a55;
 }
+.sidequest-marker--accepted .sidequest-marker__count::after {
+  position: absolute;
+  inset: -5px;
+  border: 2px solid #f3b642;
+  border-radius: inherit;
+  content: "";
+  pointer-events: none;
+  animation: accepted-marker-pulse 1.35s ease-out infinite;
+}
+@keyframes accepted-marker-pulse {
+  0% { transform: scale(.82); opacity: .9; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
 
 .sidequest-marker__stem {
   display: block;
@@ -44,6 +57,7 @@
 .route-destination-marker__dot { display: block; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; background: #2081c3; box-shadow: 0 0 0 4px #2081c355; animation: destination-location-blink 1.2s ease-in-out infinite; }
 @keyframes destination-location-blink { 50% { opacity: .25; box-shadow: 0 0 0 7px #2081c322; } }
 @media (prefers-reduced-motion: reduce) { .route-destination-marker__dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sidequest-marker--accepted .sidequest-marker__count::after { animation: none; opacity: .8; } }
 
 .quest-preview-art {
   display: grid;

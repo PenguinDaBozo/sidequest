@@ -568,6 +568,7 @@ export default function App() {
     <ExploreTasks
       requests={requests}
       query={query}
+      currentKerb={userKerb}
       selectedRequestId={selectedRequestId}
       setSelectedRequestId={setSelectedRequestId}
       onViewQuest={navigateQuest}
