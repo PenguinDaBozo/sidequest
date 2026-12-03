@@ -4,7 +4,7 @@ export default {
     const { pathname } = url;
 
     if (pathname === "/auth/start") {
-      return Response.redirect(new URL("/app", request.url), 302);
+      return Response.redirect(new URL("/api/auth-redirect", request.url), 302);
     }
 
     // The public root is the landing page. Move private query-based SPA pages

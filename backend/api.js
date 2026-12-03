@@ -257,6 +257,11 @@ function initializeApi(runtimeEnv = {}) {
         });
     });
 
+    app.get("/api/auth-redirect", (req, res) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "Sign in with your verified MIT email to continue." });
+        return res.redirect(302, "/app");
+    });
+
     app.post("/api/internal/background-jobs", async (req, res, next) => {
         if (!env.BACKGROUND_JOB_SECRET) return res.status(503).json({ msg: "Background job authentication is not configured." });
         if (!backgroundJobAuthorized(req)) return res.status(401).json({ msg: "Unauthorized." });

@@ -18,7 +18,7 @@ function AuthStartLink({ className, children }: { className: string; children: s
   return (
     <a
       className={className}
-      href="/auth/start"
+      href="/api/auth-redirect"
       aria-disabled={starting || undefined}
       onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -26,7 +26,7 @@ function AuthStartLink({ className, children }: { className: string; children: s
         if (authNavigationStarted) return;
         authNavigationStarted = true;
         setStarting(true);
-        window.location.assign("/auth/start");
+        window.location.assign("/api/auth-redirect");
       }}
     >
       {starting ? "Opening MIT sign-in…" : children}
