@@ -23,31 +23,27 @@
 }
 .sidequest-marker--accepted .sidequest-marker__count,
 .sidequest-marker--accepted .sidequest-marker__count.is-selected {
-  transform: scale(1.15);
   border-color: #fff;
   background: #f3b642;
   color: #102a3a;
-  font-size: 15px;
-  box-shadow: 0 0 0 3px #102a3a, 0 3px 12px #102a3a88;
+  box-shadow: 0 0 0 2px #102a3a, 0 2px 8px #102a3a66;
 }
 .sidequest-marker--accepted .sidequest-marker__stem,
 .sidequest-marker--accepted .sidequest-marker__count.is-selected + .sidequest-marker__stem {
   background: #f3b642;
 }
-.sidequest-marker--accepted .sidequest-marker__count::before,
 .sidequest-marker--accepted .sidequest-marker__count::after {
   position: absolute;
-  inset: -8px;
-  border: 3px solid #f3b642;
+  inset: -5px;
+  border: 2px solid #f3b642;
   border-radius: inherit;
   content: "";
   pointer-events: none;
-  animation: accepted-marker-pulse 1.5s ease-out infinite;
+  animation: accepted-marker-pulse 1.8s ease-out infinite;
 }
-.sidequest-marker--accepted .sidequest-marker__count::before { animation-delay: .75s; }
 @keyframes accepted-marker-pulse {
-  0% { transform: scale(.8); opacity: .95; }
-  100% { transform: scale(1.9); opacity: 0; }
+  0% { transform: scale(.95); opacity: .7; }
+  100% { transform: scale(1.45); opacity: 0; }
 }
 
 .sidequest-marker__stem {
@@ -73,7 +69,6 @@
 @keyframes destination-location-blink { 50% { opacity: .25; box-shadow: 0 0 0 7px #2081c322; } }
 @media (prefers-reduced-motion: reduce) { .route-destination-marker__dot { animation: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .sidequest-marker--accepted .sidequest-marker__count::before,
   .sidequest-marker--accepted .sidequest-marker__count::after { animation: none; opacity: .75; }
 }
 

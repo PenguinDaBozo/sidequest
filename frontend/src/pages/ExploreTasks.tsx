@@ -116,7 +116,7 @@ export default function ExploreTasks({
     const addRequestMarker = (request: Request, accepted = false) => {
       const countLabel = document.createElement("span");
       countLabel.className = "sidequest-marker__count" + (request.id === selectedRequestId ? " is-selected" : "");
-      countLabel.textContent = accepted ? "✓" : "1";
+      countLabel.textContent = "1";
 
       const stem = document.createElement("span");
       stem.className = "sidequest-marker__stem";
