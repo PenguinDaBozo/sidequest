@@ -607,7 +607,7 @@ class DBController {
 
     async updateDelivery(id, actor, input) {
         const { action, version, operationId, confirmed, proximityAcknowledged, location, reason } = input;
-        return this.client.withSession(session => session.withTransaction(async () => {
+        const result = await this.client.withSession(session => session.withTransaction(async () => {
             const quest = await this.requests.findOne({ _id: new ObjectId(id), deletedAt: null }, { session });
             const requester = matchesIdentity(quest, actor, "requesterId", "requester");
             const helper = matchesIdentity(quest, actor, "helperId", "helper");
@@ -687,6 +687,18 @@ class DBController {
             await this.addNotificationOnce(recipient, { type: "delivery", title: notification[0], message: notification[1], requestId: id }, `delivery:${id}:${assignment}:${eventKey}`, session);
             return { quest: publicQuest(updated, actor, true) };
         }));
+        if (result?.error === 409) {
+            const current = await this.getRequestById(id);
+            const stillAParty = current && (matchesIdentity(current, actor, "requesterId", "requester") || matchesIdentity(current, actor, "helperId", "helper"));
+            return {
+                ...result,
+                message: stillAParty
+                    ? "Quest progress changed while you were viewing it. The latest status has been loaded."
+                    : "Quest assignment changed. Reload the quest to check whether it is still available to you.",
+                quest: stillAParty ? publicQuest(current, actor, true) : null,
+            };
+        }
+        return result;
     }
 
     async updateQuestHelperLocation(id, helper, lat, lng) {

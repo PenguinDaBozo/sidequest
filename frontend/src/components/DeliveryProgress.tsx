@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "../api";
 import type { DeliveryStage, Request } from "../data/requests";
 import Icon from "./Icon";
@@ -19,6 +19,7 @@ type Props = {
   quest: Request;
   requester: boolean;
   helper: boolean;
+  currentKerb: string;
   route?: { distance: string; duration: string; mode: string };
   getLocation: () => { lat: number; lng: number; accuracy: number } | null;
   onRefresh: () => void;
@@ -27,7 +28,9 @@ type Props = {
   details: ReactNode;
 };
 
-export default function DeliveryProgress({ quest, requester, helper, route, getLocation, onRefresh, now, contact, details }: Props) {
+export default function DeliveryProgress({ quest: incomingQuest, requester, helper, currentKerb, route, getLocation, onRefresh, now, contact, details }: Props) {
+  const [latestQuest, setLatestQuest] = useState<Partial<Request> | null>(null);
+  const quest = latestQuest ? { ...incomingQuest, ...latestQuest } : incomingQuest;
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState("");
@@ -35,6 +38,15 @@ export default function DeliveryProgress({ quest, requester, helper, route, getL
   const dialog = useRef<HTMLDialogElement>(null);
   const dialogVersion = useRef<number | undefined>(undefined);
   const [dialogMode, setDialogMode] = useState<"milestone" | "correction">("milestone");
+  useEffect(() => {
+    if (!latestQuest) return;
+    if (incomingQuest.status === latestQuest.status
+      && incomingQuest.deliveryStage === latestQuest.deliveryStage
+      && incomingQuest.deliveryVersion === latestQuest.deliveryVersion) {
+      setLatestQuest(null);
+      setError("");
+    }
+  }, [incomingQuest.status, incomingQuest.deliveryStage, incomingQuest.deliveryVersion, latestQuest]);
   const stage = quest.deliveryStage;
   if (!stage) return null;
   const index = deliveryStages.indexOf(stage);
@@ -44,11 +56,13 @@ export default function DeliveryProgress({ quest, requester, helper, route, getL
   const awaitingPayment = quest.status === "awaiting_payment" || quest.status === "payment_sent";
   const finished = quest.status === "completed";
   const pending = quest.deliveryCorrection?.state === "pending";
-  const canAdvance = helper && active && !pending && index < 5;
+  const isRequester = quest.requester ? quest.requester === currentKerb : requester;
+  const isHelper = quest.helper ? quest.helper === currentKerb : helper;
+  const canAdvance = isHelper && active && !pending && index < 5;
   const canReturn = canAdvance && reversible.includes(stage);
-  const canCorrect = helper && !pending && ((active && stage === "picked_up") || (reviewing && stage === "delivered"));
+  const canCorrect = isHelper && !pending && ((active && stage === "picked_up") || (reviewing && stage === "delivered"));
   const current = finished ? 9 : awaitingPayment ? 7 : reviewing ? 6 : index;
-  const statusHeading = quest.status === "disputed" ? "Delivery disputed" : quest.status === "cancelled" ? "Delivery cancelled" : finished ? "Quest completed" : awaitingPayment ? "Awaiting external payment" : reviewing ? "Awaiting requester confirmation" : requester ? requesterHeadings[index] : labels[index];
+  const statusHeading = quest.status === "disputed" ? "Delivery disputed" : quest.status === "cancelled" ? "Delivery cancelled" : finished ? "Quest completed" : awaitingPayment ? "Awaiting external payment" : reviewing ? "Awaiting requester confirmation" : isRequester ? requesterHeadings[index] : labels[index];
   const timeline = [
     ...deliveryStages.map((key, i) => ({ label: labels[i], at: quest.deliveryMilestones?.[key] ?? (i === 0 ? quest.acceptedAt : null) })),
     { label: "Awaiting completion confirmation", at: quest.deliveryMilestones?.delivered ?? quest.completionSubmission?.submittedAt },
@@ -75,9 +89,13 @@ export default function DeliveryProgress({ quest, requester, helper, route, getL
       const result = await response.json().catch(() => null);
       if (result?.proximityWarning) { setWarning(result.msg); return; }
       if (!response.ok) {
-        if (response.status === 409) onRefresh();
+        if (response.status === 409) {
+          if (result?.data) setLatestQuest(result.data as Partial<Request>);
+          onRefresh();
+        }
         throw new Error(result?.msg ?? "Could not update delivery progress.");
       }
+      if (result?.data) setLatestQuest(result.data as Partial<Request>);
       dialog.current?.close();
       onRefresh();
     } catch (reason) {
@@ -98,7 +116,7 @@ export default function DeliveryProgress({ quest, requester, helper, route, getL
 
   const primaryClass = "min-h-11 w-full rounded-full bg-neutral-950 px-4 py-2 text-sm font-bold text-white hover:bg-neutral-800 disabled:opacity-60 lg:rounded-lg lg:bg-[#465f86] lg:hover:bg-[#354b6d]";
   return <section className="flex min-h-0 flex-1 flex-col gap-4 text-neutral-950" aria-label="Delivery progress">
-    {requester ? <div className="grid gap-2">
+    {isRequester ? <div className="grid gap-2">
       <p className="text-xs uppercase tracking-wide text-neutral-500">Delivery status</p>
       <h1 className="text-2xl font-semibold leading-tight" aria-live="polite">{statusHeading}</h1>
       {active && route && <p className="text-sm text-neutral-600">Estimated arrival at {index >= 3 ? "drop-off" : "pickup"} in about {route.duration}</p>}
@@ -129,7 +147,7 @@ export default function DeliveryProgress({ quest, requester, helper, route, getL
       </div>}
     </div>}
     {contact}
-    {!requester && details}
+    {!isRequester && details}
     {(() => {
       const milestones = <ol className="grid gap-3 pb-1 text-sm">
         {timeline.map(({ label, at }, i) => <li key={label} aria-current={i === current ? "step" : undefined} className={`flex items-center gap-2 ${i === current ? "font-bold text-[#08679e]" : i < current ? "text-slate-700" : "text-slate-500"}`}>
@@ -138,18 +156,18 @@ export default function DeliveryProgress({ quest, requester, helper, route, getL
           {at && i <= current && <time dateTime={at} className="ml-auto shrink-0 text-xs font-normal text-slate-500">{new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>}
         </li>)}
       </ol>;
-      return requester ? <section className="border-t border-neutral-200 pt-4" aria-label="Quest progress">
+      return isRequester ? <section className="border-t border-neutral-200 pt-4" aria-label="Quest progress">
         <h2 className="mb-3 text-sm font-semibold">Quest progress</h2>{milestones}
       </section> : <details className="group border-t border-neutral-200">
         <summary className="flex cursor-pointer list-none items-center justify-between py-3 text-sm font-semibold">Delivery progress <span className="rotate-90 group-open:-rotate-90"><Icon name="chevron" size={15} /></span></summary>
         {milestones}
       </details>;
     })()}
-    {requester && details}
+    {isRequester && details}
     {pending && <div className="rounded-lg bg-[#EAF3F2] p-3 text-sm">
       <p className="font-bold">Delivery correction requested</p>
       <p className="mt-1 break-words">{quest.deliveryCorrection?.reason}</p>
-      {requester && (active || reviewing) && <div className="mt-3 flex flex-wrap gap-3 font-bold text-[#08679e]">
+      {isRequester && (active || reviewing) && <div className="mt-3 flex flex-wrap gap-3 font-bold text-[#08679e]">
         <button type="button" disabled={busy} onClick={() => void update("approve_correction")}>Approve correction</button>
         <button type="button" disabled={busy} onClick={() => void update("decline_correction")}>Decline correction</button>
       </div>}

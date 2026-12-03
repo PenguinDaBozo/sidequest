@@ -1029,7 +1029,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
               </div>}
 
               {showDeliveryView && <DeliveryProgress key={String(selectedRequest.id)} quest={selectedRequest}
-                requester={isRequester} helper={isHelper} now={countdownNow} onRefresh={onComplete}
+                requester={isRequester} helper={isHelper} currentKerb={currentKerb} now={countdownNow} onRefresh={onComplete}
                 contact={participantContact} details={questDetails}
                 route={routeDetails ? { distance: `${routeDetails.miles} mi`, duration: formatRouteDuration(routeDetails.minutes), mode: mode === "foot" ? "Walking" : mode === "cycling" ? "Cycling" : "Driving" } : undefined}
                 getLocation={() => {

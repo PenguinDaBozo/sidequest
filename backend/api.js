@@ -971,7 +971,7 @@ function initializeApi(runtimeEnv = {}) {
         }
         try {
             const result = await db.updateDelivery(req.params.id, req.auth, { ...req.body, reason: sanitizeText(req.body.reason, 500) });
-            if (result.error) return res.status(result.error).json({ msg: result.message ?? (result.error === 403 ? "Delivery updates are available to assigned participants." : "This delivery action is no longer available. Check the current status."), proximityWarning: result.proximityWarning });
+            if (result.error) return res.status(result.error).json({ msg: result.message ?? (result.error === 403 ? "Delivery updates are available to assigned participants." : "This delivery action is no longer available. Check the current status."), ...(result.quest ? { data: result.quest } : {}), proximityWarning: result.proximityWarning });
             return res.json({ data: result.quest });
         } catch (error) { return next(error); }
     });
