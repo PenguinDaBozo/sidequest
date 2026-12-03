@@ -506,13 +506,14 @@ class D1Database {
         }
     }
     async atomic(callback) {
-        const maxConflictRetries = 5;
+        const maxConflictRetries = 10;
         for (let attempt = 0; ; attempt++) {
             const session = new D1Session(this);
             try { return await session.withTransaction(() => callback(session)); }
             catch (error) {
                 if (isConcurrentWriteConflict(error) && attempt < maxConflictRetries) {
-                    await new Promise(resolve => setTimeout(resolve, Math.min(10 * (2 ** attempt), 80)));
+                    const backoff = Math.min(10 * (2 ** attempt), 80) + Math.floor(Math.random() * 20);
+                    await new Promise(resolve => setTimeout(resolve, backoff));
                     continue;
                 }
                 throw duplicateKey(error);

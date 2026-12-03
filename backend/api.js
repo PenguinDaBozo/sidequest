@@ -237,8 +237,10 @@ function summarizeQuestTitle(description) {
 
 let apiReadyPromise;
 let startupFailure = null;
+let apiReadyRetryAfter = 0;
 function initializeApi(runtimeEnv = {}) {
     if (apiReadyPromise) return apiReadyPromise;
+    if (Date.now() < apiReadyRetryAfter) return Promise.resolve(false);
     if (!runtimeEnv.SIDEQUEST_DB) return Promise.resolve(false);
     env = runtimeEnv;
     production = env.NODE_ENV === "production";
@@ -1186,6 +1188,8 @@ function initializeApi(runtimeEnv = {}) {
     return true;
     })().catch(error => {
         startupFailure = error;
+        apiReadyPromise = null;
+        apiReadyRetryAfter = Date.now() + 1000;
         console.error("SideQuest Worker startup failed:", error.name, error.code ?? "", error.message);
         return false;
     });
