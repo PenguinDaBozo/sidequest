@@ -3,16 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
     <title>sidequest-app</title>
-  </head>
-  <body>
-    <div id="root"></div>
     <script>
       try {
         document.documentElement.dataset.theme = localStorage.getItem("sidequest-theme") === "dark" ? "dark" : "light";
+        const colorTheme = localStorage.getItem("sidequest-color-theme");
+        document.documentElement.dataset.colorTheme = ["ocean", "lavender", "forest", "sunset"].includes(colorTheme || "") ? colorTheme : "ocean";
       } catch {}
     </script>
+  </head>
+  <body>
+    <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

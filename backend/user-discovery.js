@@ -1,5 +1,6 @@
 const INTERESTS = ["Programming", "Electronics", "Engineering", "Design", "Fitness", "Gaming", "Photography", "Music", "Food", "Tutoring", "Delivery and errands"];
 const CAMPUS_REGIONS = ["MIT campus", "Kendall Square", "Central Square", "Harvard Square"];
+const QUEST_CATEGORIES = ["Delivery", "Moving", "Home Help", "Tech", "Academic"];
 const DEFAULT_WEIGHTS = Object.freeze({ interests: 0.30, campus: 0.25, activity: 0.20, interactions: 0.15, reputationActivity: 0.10 });
 
 function recommendationWeights(raw = process.env.USER_RECOMMENDATION_WEIGHTS) {
@@ -74,4 +75,4 @@ function scoreRecommendation(viewer, candidate, signals, weights = recommendatio
   return { score, reasons: [...new Set(reasons)].slice(0, 2) };
 }
 
-module.exports = { INTERESTS, CAMPUS_REGIONS, DEFAULT_WEIGHTS, recommendationWeights, normalizeSearchQuery, escapeRegex, prioritizeExactUsername, isEligibleForDiscovery, namePrefixes, scoreRecommendation };
+module.exports = { INTERESTS, CAMPUS_REGIONS, QUEST_CATEGORIES, DEFAULT_WEIGHTS, recommendationWeights, normalizeSearchQuery, escapeRegex, prioritizeExactUsername, isEligibleForDiscovery, namePrefixes, scoreRecommendation };

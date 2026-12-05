@@ -53,9 +53,32 @@
 .landing-object { position: absolute; z-index: 0; width: clamp(220px, 30vw, 410px); filter: drop-shadow(0 13px 0 #174f721a); }
 .landing-bike { top: 11%; left: -1.5%; width: clamp(220px, 28vw, 390px); transform: rotate(6deg); }
 .landing-laundry { right: -1%; bottom: 8%; width: clamp(190px, 25vw, 330px); transform: rotate(18deg); }
-.landing-spark { position: absolute; z-index: 0; color: #fff8e8; font-size: 2.5rem; }
-.landing-spark-one { top: 24%; right: 19%; transform: rotate(-12deg); }
-.landing-spark-two { bottom: 24%; left: 19%; font-size: 1.5rem; }
+.landing-spark { position: absolute; z-index: 0; color: #fff8e8; pointer-events: none; }
+.landing-spark-one {
+  top: 24%;
+  right: 19%;
+  width: 2rem;
+  aspect-ratio: 1;
+  transform: rotate(-12deg);
+  background:
+    linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat,
+    linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat;
+}
+.landing-spark-one::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: inherit;
+  transform: rotate(45deg);
+}
+.landing-spark-two {
+  bottom: 24%;
+  left: 19%;
+  width: 1.2rem;
+  aspect-ratio: 1;
+  background: currentColor;
+  clip-path: polygon(50% 0%, 67% 33%, 100% 50%, 67% 67%, 50% 100%, 33% 67%, 0% 50%, 33% 33%);
+}
 .landing-ground { position: absolute; z-index: -1; right: 0; bottom: 3.5rem; left: 0; height: 14%; background: #62c9cc; clip-path: polygon(0 68%, 100% 18%, 100% 100%, 0 100%); }
 .landing-footer { position: absolute; z-index: 3; right: 0; bottom: 0; left: 0; display: flex; min-height: 3.5rem; align-items: center; justify-content: flex-end; background: #fff; padding: .65rem clamp(1.25rem, 5vw, 4.5rem); }
 .landing-footer-links { display: flex; align-items: center; gap: .75rem; color: #536b75; font-size: .82rem; font-weight: 600; }

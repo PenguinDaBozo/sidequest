@@ -18,7 +18,7 @@ function AuthStartLink({ className, children }: { className: string; children: s
   return (
     <a
       className={className}
-      href="/api/auth-redirect"
+      href="/auth/start"
       aria-disabled={starting || undefined}
       onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -26,7 +26,7 @@ function AuthStartLink({ className, children }: { className: string; children: s
         if (authNavigationStarted) return;
         authNavigationStarted = true;
         setStarting(true);
-        window.location.assign("/api/auth-redirect");
+        window.location.assign("/auth/start");
       }}
     >
       {starting ? "Opening MIT sign-in…" : children}
@@ -84,8 +84,8 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
       </header>
       <BicycleIllustration />
       <LaundryIllustration />
-      <div className="landing-spark landing-spark-one" aria-hidden="true">✳</div>
-      <div className="landing-spark landing-spark-two" aria-hidden="true">✦</div>
+      <span className="landing-spark landing-spark-one" aria-hidden="true" />
+      <span className="landing-spark landing-spark-two" aria-hidden="true" />
 
       <section className="landing-content" aria-labelledby="landing-title">
         <h1 id="landing-title">Get paid to<br className="landing-mobile-break" /> side quest.</h1>
@@ -95,7 +95,8 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
       <div className="landing-ground" aria-hidden="true" />
       <footer className="landing-footer">
         <nav aria-label="Footer" className="landing-footer-links">
-          <a href="#terms">Terms of condition</a><span aria-hidden="true">·</span>
+          <a href="/terms">Terms and Conditions</a><span aria-hidden="true">·</span>
+          <a href="/privacy">Privacy Policy</a><span aria-hidden="true">·</span>
           <a href="/?page=help">Help</a><span aria-hidden="true">·</span>
           <a href="/?page=faq">FAQ</a>
         </nav>

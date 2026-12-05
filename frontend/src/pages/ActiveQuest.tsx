@@ -15,7 +15,7 @@ import DeliveryProgress, { deliveryPreviewText, deliveryStages } from "../compon
 
 
 
-import { MAP_TILE_URL, MAP_TILE_OPTIONS } from "../data/requests";
+import { attachThemeAwareMapTiles } from "../data/requests";
 
 
 import type { Request } from "../data/requests";
@@ -24,13 +24,18 @@ import { classifyRoutingDistance, haversineDistanceKm, type RoutingBand } from "
 
 
 type TransportMode = "foot" | "driving" | "cycling";
+type PickupFix = { lat: number; lng: number; accuracy: number; heading: number | null; speed: number | null; at: number };
+type RouteGeometry = { points: L.LatLngTuple[]; distanceMeters: number; durationSeconds: number };
 
 const configuredAutoRouteKm = Number(import.meta.env.VITE_AUTO_ROUTE_MAX_KM ?? 2);
-const configuredLocalAreaKm = Number(import.meta.env.VITE_LOCAL_DELIVERY_MAX_KM ?? 5);
+const configuredLocalAreaKm = Number(import.meta.env.VITE_LOCAL_DELIVERY_MAX_KM ?? 80.4672);
 const configuredDistanceBufferKm = Number(import.meta.env.VITE_ROUTE_DISTANCE_BUFFER_KM ?? 0.1);
+const configuredWalkDeviationMeters = Number(import.meta.env.VITE_WALK_REROUTE_DEVIATION_METERS ?? 40);
+const configuredCycleDeviationMeters = Number(import.meta.env.VITE_CYCLE_REROUTE_DEVIATION_METERS ?? 50);
+const configuredDriveDeviationMeters = Number(import.meta.env.VITE_DRIVE_REROUTE_DEVIATION_METERS ?? 85);
 const ROUTING_CONFIG = {
   autoRouteKm: Number.isFinite(configuredAutoRouteKm) && configuredAutoRouteKm > 0 ? configuredAutoRouteKm : 2,
-  localAreaKm: Number.isFinite(configuredLocalAreaKm) && configuredLocalAreaKm > configuredAutoRouteKm ? configuredLocalAreaKm : 5,
+  localAreaKm: Number.isFinite(configuredLocalAreaKm) && configuredLocalAreaKm > configuredAutoRouteKm ? configuredLocalAreaKm : 80.4672,
   hysteresisKm: Number.isFinite(configuredDistanceBufferKm) && configuredDistanceBufferKm >= 0 ? configuredDistanceBufferKm : 0.1,
 };
 
@@ -61,15 +66,68 @@ function formatRouteDuration(totalMinutes: number) {
   return hours ? `${hours} hr${hours === 1 ? "" : "s"} ${minutes} min` : `${minutes} min`;
 }
 
+function retryAfterMilliseconds(value: string | null) {
+  if (!value) return 1000;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(1000, seconds * 1000);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(1000, date - Date.now()) : 1000;
+}
+
+function routeProgress(position: L.LatLngTuple, points: L.LatLngTuple[], routeMeters: number) {
+  if (points.length < 2 || !Number.isFinite(routeMeters) || routeMeters <= 0) return null;
+  const [lat, lng] = position;
+  const metersPerDegree = 111_320;
+  const longitudeScale = metersPerDegree * Math.cos(lat * Math.PI / 180);
+  let totalGeometryMeters = 0;
+  let travelledGeometryMeters = 0;
+  let closestDistanceMeters = Infinity;
+  let closestAlongMeters = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const ax = (a[1] - lng) * longitudeScale;
+    const ay = (a[0] - lat) * metersPerDegree;
+    const bx = (b[1] - lng) * longitudeScale;
+    const by = (b[0] - lat) * metersPerDegree;
+    const vx = bx - ax;
+    const vy = by - ay;
+    const segmentMeters = Math.hypot(vx, vy);
+    if (!Number.isFinite(segmentMeters)) continue;
+    const lengthSquared = vx * vx + vy * vy;
+    const fraction = lengthSquared ? Math.max(0, Math.min(1, -(ax * vx + ay * vy) / lengthSquared)) : 0;
+    const distanceMeters = Math.hypot(ax + vx * fraction, ay + vy * fraction);
+    if (distanceMeters < closestDistanceMeters) {
+      closestDistanceMeters = distanceMeters;
+      closestAlongMeters = travelledGeometryMeters + segmentMeters * fraction;
+    }
+    travelledGeometryMeters += segmentMeters;
+    totalGeometryMeters += segmentMeters;
+  }
+  if (!Number.isFinite(closestDistanceMeters) || totalGeometryMeters <= 0) return null;
+  const progress = Math.max(0, Math.min(1, closestAlongMeters / totalGeometryMeters));
+  return { deviationMeters: closestDistanceMeters, remainingMeters: routeMeters * (1 - progress) };
+}
+
+function routeSummary(route: RouteGeometry, position?: L.LatLngTuple) {
+  const progress = position ? routeProgress(position, route.points, route.distanceMeters) : null;
+  const remainingMeters = progress?.remainingMeters ?? route.distanceMeters;
+  const fraction = route.distanceMeters > 0 ? remainingMeters / route.distanceMeters : 0;
+  return {
+    miles: Math.round((remainingMeters / 1609.344) * 10) / 10,
+    minutes: remainingMeters > 0 ? Math.max(1, Math.round(route.durationSeconds * Math.max(0, Math.min(1, fraction)) / 60)) : 0,
+  };
+}
+
 function initialQuestMapHeight() {
   return Math.max(200, Math.min(280, Math.round(window.innerHeight * 0.29)));
 }
 
 
-type Props = { selectedRequest: Request; stage: 1 | 2 | 3; setStage: (stage: 1 | 2 | 3) => void; currentKerb: string; activeAcceptedQuestCount: number; onBack: () => void; onComplete: () => void; onCancelled: (status?: string, cancellation?: Request["lastCancellation"]) => void; onAccept?: () => void; onEdit?: () => void; onDelete?: () => void; onViewUser?: (kerb: string) => void; onMessage?: () => void };
+type Props = { selectedRequest: Request; stage: 1 | 2 | 3; setStage: (stage: 1 | 2 | 3) => void; currentKerb: string; activeAcceptedQuestCount: number; onBack: () => void; onComplete: () => void; onQuestUpdate?: (quest: Partial<Request>) => void; onCancelled: (status?: string, cancellation?: Request["lastCancellation"]) => void; onAccept?: () => void; onEdit?: () => void; onDelete?: () => void; onViewUser?: (kerb: string) => void; onMessage?: () => void };
 
 
-export default function ActiveQuest({selectedRequest, stage, setStage, currentKerb, activeAcceptedQuestCount, onBack, onComplete, onCancelled, onAccept, onEdit, onDelete, onViewUser, onMessage}: Props) {
+export default function ActiveQuest({selectedRequest, stage, setStage, currentKerb, activeAcceptedQuestCount, onBack, onComplete, onQuestUpdate, onCancelled, onAccept, onEdit, onDelete, onViewUser, onMessage}: Props) {
 
 
   const [mode, setMode] = useState<TransportMode>("foot");
@@ -86,14 +144,23 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     ? [selectedRequest.helperLocation.lat, selectedRequest.helperLocation.lng] : null;
   const initialSharedLocationAge = selectedRequest.helperLocation ? Date.now() - new Date(selectedRequest.helperLocation.updatedAt).getTime() : Infinity;
   const [currentUserLocation, setCurrentUserLocation] = useState<L.LatLngTuple | null>(null);
-  const [sharedAcceptorLocation, setSharedAcceptorLocation] = useState<L.LatLngTuple | null>(initialSharedLocation && isValidLocation(initialSharedLocation) && Number.isFinite(initialSharedLocationAge) && initialSharedLocationAge >= 0 && initialSharedLocationAge < 120_000 ? initialSharedLocation : null);
+  const [currentPositionMetadata, setCurrentPositionMetadata] = useState<Pick<PickupFix, "accuracy" | "heading" | "speed" | "at"> | null>(null);
+  const [sharedAcceptorLocation, setSharedAcceptorLocation] = useState<L.LatLngTuple | null>(initialSharedLocation && isValidLocation(initialSharedLocation) && Number.isFinite(initialSharedLocationAge) && initialSharedLocationAge >= 0 && initialSharedLocationAge < 600_000 ? initialSharedLocation : null);
+  const [sharedAcceptorFresh, setSharedAcceptorFresh] = useState(Boolean(selectedRequest.helperLocationFresh));
+  const [sharedAcceptorUpdatedAt, setSharedAcceptorUpdatedAt] = useState<string | null>(selectedRequest.helperLocation?.updatedAt ?? null);
   const [locationSharingEnabled, setLocationSharingEnabled] = useState(Boolean(selectedRequest.locationSharingEnabled));
   const [locationSharingBusy, setLocationSharingBusy] = useState(false);
+  const [lastLocationSyncAt, setLastLocationSyncAt] = useState<string | null>(null);
+  const [locationSyncError, setLocationSyncError] = useState("");
   const [followAcceptor, setFollowAcceptor] = useState(false);
+  const [followLocation, setFollowLocation] = useState(true);
   const [currentLocationResolved, setCurrentLocationResolved] = useState(false);
 
   const [directionsCollapsed, setDirectionsCollapsed] = useState(true);
   const [mapHeight, setMapHeight] = useState(() => initialQuestMapHeight());
+  const [sheetState, setSheetState] = useState<"collapsed" | "default" | "expanded">("default");
+  const sheetDragStart = useRef<number | null>(null);
+  const sheetDragMoved = useRef(false);
   const mapResizeStart = useRef<{ y: number; height: number } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [manageMenuOpen, setManageMenuOpen] = useState(false);
@@ -102,6 +169,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
 
   const [routeError, setRouteError] = useState("");
+  const [providerRetryUntil, setProviderRetryUntil] = useState(0);
   const [locationError, setLocationError] = useState("");
   const [stageError, setStageError] = useState("");
   const [actionBusy, setActionBusy] = useState<"cancel" | "progress" | "complete" | null>(null);
@@ -129,7 +197,18 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   const deliveryStep = selectedRequest.deliveryStage ? deliveryStages.indexOf(selectedRequest.deliveryStage) : -1;
   const canCancelDelivery = isDelivery && questStatus === "in_progress" && deliveryStep >= 0 && deliveryStep < 3;
   const canReportDelivery = isDelivery && ["in_progress", "pending_review", "awaiting_payment", "payment_sent"].includes(questStatus);
-  const latestPickupFix = useRef<{ lat: number; lng: number; accuracy: number; at: number } | null>(null);
+  const latestPickupFix = useRef<PickupFix | null>(null);
+  const locationSharingEnabledRef = useRef(locationSharingEnabled);
+  locationSharingEnabledRef.current = locationSharingEnabled;
+  const routeGeometryRef = useRef<RouteGeometry | null>(null);
+  const routeModeRef = useRef<TransportMode>(mode);
+  routeModeRef.current = mode;
+  const offRouteSamples = useRef<{ since: number; count: number }>({ since: 0, count: 0 });
+  const lastRerouteAt = useRef(0);
+  const lastLocationSyncAttemptAt = useRef(0);
+  const permissionRevokedStop = useRef(false);
+  const followLocationRef = useRef(followLocation);
+  followLocationRef.current = followLocation;
   const [deliveryMenuOpen, setDeliveryMenuOpen] = useState(false);
   const [privateNavigationEnabled, setPrivateNavigationEnabled] = useState(false);
   const deliveryMenuRef = useDismissible<HTMLDivElement>(deliveryMenuOpen, () => setDeliveryMenuOpen(false), "global-popover");
@@ -147,11 +226,15 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   }, [selectedRequest.dropoffLocation?.lat, selectedRequest.dropoffLocation?.lng]);
   const trackingDropoff = (isDelivery ? deliveryStep >= 3 : questStatus === "in_progress" && stage >= 3) && Boolean(dropoffCoordinates);
   const routeDestination = useMemo(() => trackingDropoff ? dropoffCoordinates : pickupCoordinates, [trackingDropoff, dropoffCoordinates, pickupCoordinates]);
-  const routeOrigin = questStatus === "in_progress" ? (isHelper ? currentUserLocation : isRequester ? sharedAcceptorLocation : null) : null;
+  const canRouteFromOwnLocation = Boolean(routeDestination) && questStatus === "in_progress" && isHelper
+    && (isDelivery || locationSharingEnabled || privateNavigationEnabled);
+  const routeOrigin = questStatus === "in_progress" && isHelper
+    ? currentUserLocation
+    : questStatus === "in_progress" && isRequester ? sharedAcceptorLocation : null;
   const routeDistanceKm = routeOrigin && routeDestination ? haversineDistanceKm(routeOrigin, routeDestination) : null;
   const activeRouteKey = routeDestination ? `${selectedRequest.id}:${mode}:${routeDestination[0].toFixed(6)}:${routeDestination[1].toFixed(6)}` : "";
   const directionsRequested = Boolean(activeRouteKey && requestedDirectionsKey === activeRouteKey);
-  const googleDirectionsUrl = routeDestination && routeOrigin
+  const googleDirectionsUrl = routeDestination && routeOrigin && (!isRequester || sharedAcceptorFresh)
     ? "https://www.google.com/maps/dir/?api=1&origin=" + encodeURIComponent(routeOrigin[0] + "," + routeOrigin[1])
       + "&destination=" + encodeURIComponent(routeDestination[0] + "," + routeDestination[1])
       + "&travelmode=" + (mode === "foot" ? "walking" : mode === "cycling" ? "bicycling" : "driving")
@@ -195,6 +278,8 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   useEffect(() => {
     setCurrentUserLocation(null);
     setSharedAcceptorLocation(null);
+    setSharedAcceptorUpdatedAt(null);
+    setSharedAcceptorFresh(false);
     setLocationSharingEnabled(Boolean(selectedRequest.locationSharingEnabled));
     setFollowAcceptor(false);
     setShowDistantAcceptor(false);
@@ -204,13 +289,40 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     if (isRequester && selectedRequest.locationSharingEnabled && selectedRequest.helperLocation) {
       const tuple: L.LatLngTuple = [selectedRequest.helperLocation.lat, selectedRequest.helperLocation.lng];
       const age = Date.now() - new Date(selectedRequest.helperLocation.updatedAt).getTime();
-      if (isValidLocation(tuple) && Number.isFinite(age) && age >= 0 && age < 120_000) setSharedAcceptorLocation(tuple);
+      if (isValidLocation(tuple) && Number.isFinite(age) && age >= 0 && age < 600_000) {
+        setSharedAcceptorLocation(tuple);
+        setSharedAcceptorUpdatedAt(selectedRequest.helperLocation.updatedAt);
+        setSharedAcceptorFresh(age < 120_000);
+      }
     }
   }, [selectedRequest.id, isRequester]);
 
+  async function syncHelperLocation(fix: PickupFix) {
+    if (!isHelper || questStatus !== "in_progress" || !locationSharingEnabledRef.current) return;
+    const now = Date.now();
+    // Keep the shared pin feeling live while limiting repeated D1 quest writes.
+    // Requesters treat updates under two minutes old as fresh.
+    if (now - lastLocationSyncAttemptAt.current < 40_000) return;
+    lastLocationSyncAttemptAt.current = now;
+    try {
+      const response = await apiFetch(`/api/requests/${encodeURIComponent(String(selectedRequest.id))}/location`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, heading: fix.heading, speed: fix.speed }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.msg ?? "Could not sync your shared location.");
+      setLastLocationSyncAt(result?.updatedAt ?? new Date().toISOString());
+      setLocationSyncError("");
+    } catch (error) {
+      setLocationSyncError(error instanceof Error ? error.message : "Could not sync your shared location.");
+    }
+  }
+
   useEffect(() => {
     latestPickupFix.current = null;
-    if (!isHelper || questStatus !== "in_progress" || (!locationSharingEnabled && !isDelivery)) {
+    setCurrentPositionMetadata(null);
+    if (!canRouteFromOwnLocation) {
       setCurrentUserLocation(null);
       setLocationError("");
       setCurrentLocationResolved(true);
@@ -222,7 +334,6 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       return;
     }
     let active = true;
-    let lastSentAt = 0;
     let firstFixReceived = false;
     const firstFixTimer = window.setTimeout(() => {
       if (!active || firstFixReceived) return;
@@ -233,6 +344,21 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       if (!active) return;
       setCurrentLocationResolved(true);
       window.clearTimeout(firstFixTimer);
+      if (error.code === error.PERMISSION_DENIED && isHelper && locationSharingEnabledRef.current && !permissionRevokedStop.current) {
+        permissionRevokedStop.current = true;
+        void apiFetch(`/api/requests/${encodeURIComponent(String(selectedRequest.id))}/location-sharing`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: false }),
+        }).then(async response => {
+          const result = await response.json().catch(() => null);
+          if (!response.ok) throw new Error(result?.msg ?? "Could not stop location sharing.");
+          locationSharingEnabledRef.current = false;
+          setLocationSharingEnabled(false);
+          setLastLocationSyncAt(null);
+          setLocationSyncError("");
+        }).catch(() => setLocationSyncError("GPS permission was revoked, but SideQuest could not confirm that location sharing stopped. Use Stop sharing and retry."));
+      }
       setLocationError(error.code === error.PERMISSION_DENIED
         ? "Location access is blocked. Allow it in browser settings to use your location."
         : error.code === error.TIMEOUT
@@ -244,17 +370,45 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       const { latitude: lat, longitude: lng } = position.coords;
       const point: L.LatLngTuple = [lat, lng];
       if (!isValidLocation(point) || !Number.isFinite(position.coords.accuracy) || position.coords.accuracy > 500) return;
-      latestPickupFix.current = { lat, lng, accuracy: position.coords.accuracy, at: position.timestamp };
+      const heading = Number.isFinite(position.coords.heading) && position.coords.heading! >= 0 && position.coords.heading! < 360 ? position.coords.heading! : null;
+      const speed = Number.isFinite(position.coords.speed) && position.coords.speed! >= 0 ? position.coords.speed! : null;
+      const fix: PickupFix = { lat, lng, accuracy: position.coords.accuracy, heading, speed, at: position.timestamp };
+      latestPickupFix.current = fix;
       firstFixReceived = true;
       window.clearTimeout(firstFixTimer);
       setLocationError("");
       setCurrentUserLocation(current => !current || L.latLng(current).distanceTo(L.latLng(point)) >= 5 ? point : current);
+      setCurrentPositionMetadata({ accuracy: fix.accuracy, heading: fix.heading, speed: fix.speed, at: fix.at });
       setCurrentLocationResolved(true);
-      if (locationSharingEnabled && Date.now() - lastSentAt >= 25_000) {
-        lastSentAt = Date.now();
-        void apiFetch(`/api/requests/${encodeURIComponent(String(selectedRequest.id))}/location`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat, lng }),
-        }).catch(() => {});
+      const geometry = routeGeometryRef.current;
+      if (geometry) {
+        const progress = routeProgress(point, geometry.points, geometry.distanceMeters);
+        if (progress) {
+          const remainingMiles = Math.max(0, progress.remainingMeters / 1609.344);
+          const fraction = geometry.distanceMeters > 0 ? progress.remainingMeters / geometry.distanceMeters : 0;
+          const remainingMinutes = Math.max(0, Math.round(geometry.durationSeconds * Math.max(0, Math.min(1, fraction)) / 60));
+          setRouteDetails(previous => previous
+            && Math.abs(previous.miles - Math.round(remainingMiles * 10) / 10) < 0.1
+            && previous.minutes === remainingMinutes
+            ? previous
+            : { miles: Math.round(remainingMiles * 10) / 10, minutes: remainingMinutes });
+          const threshold = routeModeRef.current === "foot" ? configuredWalkDeviationMeters : routeModeRef.current === "cycling" ? configuredCycleDeviationMeters : configuredDriveDeviationMeters;
+          if (progress.deviationMeters - fix.accuracy > threshold) {
+            const now = Date.now();
+            if (offRouteSamples.current.count === 0) offRouteSamples.current.since = now;
+            offRouteSamples.current.count += 1;
+            if (offRouteSamples.current.count >= 2 && now - offRouteSamples.current.since >= 8_000 && now - lastRerouteAt.current >= 30_000) {
+              offRouteSamples.current = { since: 0, count: 0 };
+              lastRerouteAt.current = now;
+              setDirectionsRequestVersion(version => version + 1);
+            }
+          } else {
+            offRouteSamples.current = { since: 0, count: 0 };
+          }
+        }
+      }
+      if (isHelper && questStatus === "in_progress" && locationSharingEnabledRef.current) {
+        void syncHelperLocation(fix);
       }
     };
     setCurrentLocationResolved(false);
@@ -262,15 +416,9 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     const startWatching = () => {
       if (active) watchId = navigator.geolocation.watchPosition(onPosition, onLocationError, { enableHighAccuracy: true, maximumAge: 10_000, timeout: 20_000 });
     };
-    if (locationSharingEnabled || privateNavigationEnabled) startWatching();
-    else {
-      void navigator.permissions?.query({ name: "geolocation" }).then(permission => {
-        if (permission.state === "granted") startWatching();
-        else if (active) { window.clearTimeout(firstFixTimer); setCurrentLocationResolved(true); }
-      }).catch(() => { if (active) { window.clearTimeout(firstFixTimer); setCurrentLocationResolved(true); } });
-    }
+    startWatching();
     return () => { active = false; window.clearTimeout(firstFixTimer); if (watchId !== undefined) navigator.geolocation.clearWatch(watchId); };
-  }, [isHelper, isDelivery, privateNavigationEnabled, questStatus, locationSharingEnabled, selectedRequest.id]);
+  }, [canRouteFromOwnLocation, isDelivery, isHelper, privateNavigationEnabled, questStatus, selectedRequest.id]);
 
   useEffect(() => {
     if (isDelivery && (isRequester || isHelper)) {
@@ -283,7 +431,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   }, [isDelivery, isHelper, isRequester, selectedRequest.helperLocation, selectedRequest.locationSharingEnabled]);
 
   useEffect(() => {
-    if (isDelivery || !isRequester || questStatus !== "in_progress") return;
+    if (!isRequester || questStatus !== "in_progress") return;
     let active = true;
     let requestInFlight = false;
     const controller = new AbortController();
@@ -294,23 +442,40 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
         .then(response => response.ok ? response.json() : null)
         .then(result => {
           const latestQuest = result?.data;
+          if (isDelivery && active && latestQuest) onQuestUpdate?.(latestQuest);
           const persistedStage = Number(latestQuest?.questStage ?? 0);
-          if (active && Number.isFinite(persistedStage)) setStage(persistedStage >= 2 ? 3 : persistedStage >= 1 ? 2 : 1);
+          if (!isDelivery && active && Number.isFinite(persistedStage)) setStage(persistedStage >= 2 ? 3 : persistedStage >= 1 ? 2 : 1);
           const location = latestQuest?.helperLocation;
           const sharing = latestQuest?.locationSharingEnabled === true;
           if (active) setLocationSharingEnabled(sharing);
           if (active && sharing && location) {
             const point: L.LatLngTuple = [location.lat, location.lng];
             const age = Date.now() - new Date(location.updatedAt).getTime();
-            if (isValidLocation(point) && Number.isFinite(age) && age >= 0 && age < 120_000) setSharedAcceptorLocation(current => !current || L.latLng(current).distanceTo(L.latLng(point)) >= 10 ? point : current);
-            else setSharedAcceptorLocation(null);
-          } else if (active) setSharedAcceptorLocation(null);
+            if (isValidLocation(point) && Number.isFinite(age) && age >= 0 && age < 600_000) {
+              setSharedAcceptorLocation(current => !current || L.latLng(current).distanceTo(L.latLng(point)) >= 10 ? point : current);
+              setSharedAcceptorUpdatedAt(location.updatedAt);
+              setSharedAcceptorFresh(latestQuest.helperLocationFresh === true && age < 120_000);
+            } else {
+              setSharedAcceptorLocation(null);
+              setSharedAcceptorUpdatedAt(null);
+              setSharedAcceptorFresh(false);
+            }
+          } else if (active) {
+            setSharedAcceptorLocation(null);
+            setSharedAcceptorUpdatedAt(null);
+            setSharedAcceptorFresh(false);
+          }
         }).catch(() => {}).finally(() => { requestInFlight = false; });
     };
     refreshAcceptorLocation();
     const timer = window.setInterval(refreshAcceptorLocation, 10_000);
     return () => { active = false; controller.abort(); window.clearInterval(timer); };
   }, [isDelivery, isRequester, questStatus, selectedRequest.id]);
+
+  useEffect(() => {
+    if (!isRequester || !sharedAcceptorFresh || !sharedAcceptorLocation || !routeGeometryRef.current) return;
+    setRouteDetails(routeSummary(routeGeometryRef.current, sharedAcceptorLocation));
+  }, [isRequester, sharedAcceptorLocation, sharedAcceptorFresh, mode, routeDestination]);
 
   useEffect(() => {
     if (!otherKerb) { setOtherUser(null); return; }
@@ -340,6 +505,8 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   const latestOriginForMap = useRef<L.LatLngTuple | null>(routeOrigin);
   latestOriginForMap.current = routeOrigin;
   const originMarker = useRef<L.Marker | null>(null);
+  const originMarkerFrame = useRef<number | null>(null);
+  const accuracyCircle = useRef<L.Circle | null>(null);
   const pickupMarker = useRef<L.Marker | null>(null);
   const dropoffMarker = useRef<L.Marker | null>(null);
   const routeLine = useRef<L.Polyline | null>(null);
@@ -350,7 +517,11 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   const lastRouteMode = useRef<TransportMode | null>(null);
   const lastRouteRequestedAt = useRef(0);
   const lastDirectionsRequestVersion = useRef(0);
-  const routeCache = useRef(new Map<string, { points: L.LatLngTuple[]; minutes: number; miles: number; expiresAt: number }>());
+  const routeCache = useRef(new Map<string, RouteGeometry & { expiresAt: number }>());
+  const routeAutoRetryCount = useRef(0);
+  const routeAutoRetryTimer = useRef<number | null>(null);
+  const routeRetryAfterTimer = useRef<number | null>(null);
+  const routeRetryAfter = useRef(0);
   const noRouteFailure = useRef<{ targetKey: string; origin: L.LatLngTuple } | null>(null);
   const latestRouteRequest = useRef<{ origin: L.LatLngTuple; destination: L.LatLngTuple; mode: TransportMode; targetKey: string; cacheKey: string } | null>(null);
   const followAcceptorRef = useRef(false);
@@ -372,9 +543,12 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       map.fitBounds(L.latLngBounds(pickupCoordinates, dropoffCoordinates), { padding: [60, 60], maxZoom: 16 });
     }
     routeMap.current = map;
-    L.tileLayer(MAP_TILE_URL, MAP_TILE_OPTIONS).addTo(map);
+    const detachThemeTiles = attachThemeAwareMapTiles(map);
+    map.attributionControl.addAttribution('<a href="https://project-osrm.org/">OSRM routing</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · <a href="https://www.openstreetmap.org/fixthemap">Fix the map</a>');
 
     const stopFollowingAfterInteraction = () => {
+      followLocationRef.current = false;
+      setFollowLocation(false);
       followAcceptorRef.current = false;
       setShowDistantAcceptor(false);
       setFollowAcceptor(false);
@@ -395,6 +569,12 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       if (!inView && !followAcceptorRef.current) {
         originMarker.current?.remove();
         originMarker.current = null;
+        accuracyCircle.current?.remove();
+        accuracyCircle.current = null;
+      }
+      const shouldFollow = isRequester ? followAcceptorRef.current : followLocationRef.current;
+      if (current && shouldFollow && map.getCenter().distanceTo(L.latLng(current)) > 80) {
+        map.panTo(current, { animate: true, duration: 0.35 });
       }
     };
     map.on("moveend", onMoveEnd);
@@ -408,13 +588,19 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       map.off("dragstart", stopFollowingAfterInteraction);
       map.off("moveend", onMoveEnd);
       resizeObserver.disconnect();
+      detachThemeTiles();
       if (routeRequestTimer.current != null) window.clearTimeout(routeRequestTimer.current);
       routeController.current?.abort();
+      if (routeAutoRetryTimer.current != null) window.clearTimeout(routeAutoRetryTimer.current);
+      if (routeRetryAfterTimer.current != null) window.clearTimeout(routeRetryAfterTimer.current);
+      if (originMarkerFrame.current != null) window.cancelAnimationFrame(originMarkerFrame.current);
       map.stop();
       map.remove();
       routeMap.current = null;
       originMarker.current = null;
+      accuracyCircle.current = null;
       routeLine.current = null;
+      routeGeometryRef.current = null;
       pickupMarker.current = null;
       dropoffMarker.current = null;
       latestRouteRequest.current = null;
@@ -431,8 +617,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     if (!map) return;
 
     const destination = routeDestination && isValidLocation(routeDestination) ? routeDestination : null;
-    const originCandidate = isHelper ? currentUserLocation : isRequester ? sharedAcceptorLocation : null;
-    const origin = questStatus === "in_progress" && originCandidate && isValidLocation(originCandidate) ? originCandidate : null;
+    const origin = routeOrigin && isValidLocation(routeOrigin) ? routeOrigin : null;
 
     const questLocationIcon = L.divIcon({ className: "route-destination-marker", html: '<span class="route-destination-marker__dot"></span>', iconSize: [24, 24], iconAnchor: [12, 12] });
     const updateQuestMarker = (marker: L.Marker | null, point: L.LatLngTuple | null, title: string) => {
@@ -444,12 +629,16 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     dropoffMarker.current = updateQuestMarker(dropoffMarker.current, isDelivery && !trackingDropoff ? null : dropoffCoordinates, "Quest drop-off location");
 
     if (origin && destination) {
-      const userArrowAngle = Math.atan2(destination[1] - origin[1], destination[0] - origin[0]) * 180 / Math.PI;
+      const headingReliable = canRouteFromOwnLocation && currentPositionMetadata?.heading != null && (currentPositionMetadata.speed ?? 0) > 0.5;
+      const heading = headingReliable ? currentPositionMetadata.heading! : null;
+      const markerDot = '<span style="position:relative;display:block;width:18px;height:18px;border:2px solid white;border-radius:50%;background:#2081c3;box-shadow:0 1px 5px #102a3a88">'
+        + (heading == null ? "" : '<i style="position:absolute;top:-8px;left:4px;width:0;height:0;border-right:4px solid transparent;border-left:4px solid transparent;border-bottom:10px solid #0c4a6e;transform:rotate(' + heading + 'deg);transform-origin:50% 17px"></i>')
+        + "</span>";
       const userIcon = L.divIcon({
         className: "route-user-marker",
-        html: '<span class="route-user-marker__arrow" style="transform:rotate(' + userArrowAngle + 'deg)" aria-hidden="true"></span>',
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        html: markerDot,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
       });
       const inViewport = map.getBounds().contains(origin);
       const isVisible = inViewport || showDistantAcceptor || (followAcceptorRef.current && isRequester);
@@ -457,42 +646,95 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       if (!isVisible) {
         originMarker.current?.remove();
         originMarker.current = null;
+        accuracyCircle.current?.remove();
+        accuracyCircle.current = null;
       } else if (originMarker.current) {
-        originMarker.current.setLatLng(origin);
         originMarker.current.setIcon(userIcon);
+        const current = originMarker.current.getLatLng();
+        const target = L.latLng(origin);
+        if (current.distanceTo(target) < 3) {
+          originMarker.current.setLatLng(target);
+        } else {
+          if (originMarkerFrame.current != null) window.cancelAnimationFrame(originMarkerFrame.current);
+          const from: L.LatLngTuple = [current.lat, current.lng];
+          const started = performance.now();
+          const duration = Math.min(650, Math.max(220, current.distanceTo(target) * 8));
+          const animate = (time: number) => {
+            const fraction = Math.min(1, (time - started) / duration);
+            originMarker.current?.setLatLng([
+              from[0] + (origin[0] - from[0]) * fraction,
+              from[1] + (origin[1] - from[1]) * fraction,
+            ]);
+            if (fraction < 1) originMarkerFrame.current = window.requestAnimationFrame(animate);
+            else originMarkerFrame.current = null;
+          };
+          originMarkerFrame.current = window.requestAnimationFrame(animate);
+        }
       } else {
         originMarker.current = L.marker(origin, {
           icon: userIcon,
-          title: isHelper ? "Your shared current location" : "Current location shared by the quest acceptor",
+          title: canRouteFromOwnLocation ? "Your current location" : "Current location shared by the quest acceptor",
           zIndexOffset: 1000,
         }).addTo(map);
+      }
+      originMarker.current?.setOpacity(isRequester && !sharedAcceptorFresh ? 0.58 : 1);
+      if (canRouteFromOwnLocation && currentPositionMetadata?.accuracy != null && isVisible) {
+        if (accuracyCircle.current) {
+          accuracyCircle.current.setLatLng(origin);
+          accuracyCircle.current.setRadius(Math.min(currentPositionMetadata.accuracy, 500));
+        } else {
+          accuracyCircle.current = L.circle(origin, {
+            radius: Math.min(currentPositionMetadata.accuracy, 500),
+            color: "#2081C3",
+            weight: 1,
+            opacity: 0.45,
+            fillColor: "#2081C3",
+            fillOpacity: 0.08,
+            interactive: false,
+          }).addTo(map);
+        }
+      } else {
+        accuracyCircle.current?.remove();
+        accuracyCircle.current = null;
+      }
+      if (canRouteFromOwnLocation && followLocationRef.current && map.getCenter().distanceTo(L.latLng(origin)) > 30) {
+        map.panTo(origin, { animate: true, duration: 0.4 });
       }
       if (followAcceptorRef.current && isRequester) map.setView(origin, map.getZoom(), { animate: false });
     } else if (originMarker.current) {
       originMarker.current.remove();
       originMarker.current = null;
+      accuracyCircle.current?.remove();
+      accuracyCircle.current = null;
       setAcceptorInViewport(false);
     }
 
     const clearRoute = (error = "") => {
       if (routeRequestTimer.current != null) window.clearTimeout(routeRequestTimer.current);
       routeRequestTimer.current = null;
+      if (routeAutoRetryTimer.current != null) window.clearTimeout(routeAutoRetryTimer.current);
+      routeAutoRetryTimer.current = null;
       latestRouteRequest.current = null;
       routeController.current?.abort();
       routeController.current = null;
       routeLine.current?.remove();
       routeLine.current = null;
+      routeGeometryRef.current = null;
       setRouteDetails(null);
       setRouteError(error);
       setRouteLoading(false);
     };
 
-    if (!origin || !destination || questStatus !== "in_progress" || routeBand === "unavailable") {
+    if (!origin || !destination || routeBand === "unavailable") {
       clearRoute();
       return;
     }
+    if (isRequester && !sharedAcceptorFresh) {
+      clearRoute("The last shared location is stale. Waiting for a fresh update.");
+      return;
+    }
 
-    const automaticallyAllowed = routeBand === "automatic" && mode === "foot";
+    const automaticallyAllowed = routeBand === "automatic" || routeBand === "explicit";
     if (!automaticallyAllowed && !directionsRequested) {
       clearRoute();
       return;
@@ -504,26 +746,41 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     const targetChanged = targetKey !== lastRouteDestination.current || mode !== lastRouteMode.current;
     const distanceMoved = lastRouteOrigin.current ? (haversineDistanceKm(lastRouteOrigin.current, origin) ?? Infinity) * 1000 : Infinity;
     const previousNoRoute = noRouteFailure.current;
-    if (previousNoRoute?.targetKey === targetKey && distanceMoved < 250) {
+    const forceRequest = directionsRequestVersion !== lastDirectionsRequestVersion.current;
+    if (previousNoRoute?.targetKey === targetKey && distanceMoved < 250 && !forceRequest && !targetChanged) {
       clearRoute("Directions are temporarily unavailable.");
       return;
     }
-    const forceRequest = directionsRequestVersion !== lastDirectionsRequestVersion.current;
-    if (!targetChanged && distanceMoved < 60 && routeRequestTimer.current == null && !forceRequest) return;
+    if (!targetChanged && !forceRequest && routeLine.current) return;
+    if (!targetChanged && !forceRequest && routeAutoRetryTimer.current != null) return;
+    if (!targetChanged && !forceRequest && Date.now() < (routeRetryAfter.current ?? 0)) return;
     lastDirectionsRequestVersion.current = directionsRequestVersion;
 
-    if (targetChanged || distanceMoved >= 60) {
+    if (targetChanged) {
+      if (routeRequestTimer.current != null) window.clearTimeout(routeRequestTimer.current);
+      routeRequestTimer.current = null;
+      if (routeAutoRetryTimer.current != null) window.clearTimeout(routeAutoRetryTimer.current);
+      routeAutoRetryTimer.current = null;
+      routeAutoRetryCount.current = 0;
+      routeRetryAfter.current = 0;
+      noRouteFailure.current = null;
       routeController.current?.abort();
       routeController.current = null;
       if (routeLine.current) { routeLine.current.remove(); routeLine.current = null; }
+      routeGeometryRef.current = null;
       setRouteDetails(null);
     }
     setRouteError("");
     setRouteLoading(true);
 
-    const routeStyle: L.PolylineOptions = isDelivery
-      ? { color: "#4b68a0", weight: 5, opacity: 0.95, lineCap: "round", lineJoin: "round", dashArray: isRequester ? "5 7" : undefined }
-      : { color: "#2081C3", weight: 7, opacity: 0.95, lineCap: "round", lineJoin: "round" };
+    const routeStyle: L.PolylineOptions = {
+      color: "#2081C3",
+      weight: 2,
+      opacity: 0.95,
+      lineCap: "round",
+      lineJoin: "round",
+      dashArray: isDelivery && isRequester ? "5 7" : undefined,
+    };
     const runRouteRequest = async (request: NonNullable<typeof latestRouteRequest.current>) => {
       const controller = new AbortController();
       routeController.current?.abort();
@@ -537,12 +794,18 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       if (cached && cached.expiresAt > Date.now()) {
         routeLine.current?.remove();
         routeLine.current = L.polyline(cached.points, routeStyle).addTo(map);
-        setRouteDetails({ minutes: cached.minutes, miles: cached.miles });
+        routeGeometryRef.current = cached;
+        const summary = routeSummary(cached, currentUserLocation ?? request.origin);
+        setRouteDetails(summary);
+        routeAutoRetryCount.current = 0;
+        routeRetryAfter.current = 0;
+        setProviderRetryUntil(0);
+        if (targetChanged) map.fitBounds(L.latLngBounds(cached.points), { padding: [36, 36], maxZoom: 16, animate: false });
         setRouteLoading(false);
         return;
       }
       const url = `/api/requests/${encodeURIComponent(String(selectedRequest.id))}/directions?mode=${request.mode}${isDelivery ? `&deliveryVersion=${selectedRequest.deliveryVersion ?? 0}` : ""}`;
-      const privateOrigin = isDelivery && isHelper ? {
+      const privateOrigin = canRouteFromOwnLocation ? {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ origin: { lat: request.origin[0], lng: request.origin[1] } }),
       } : {};
@@ -554,8 +817,14 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
             const response = await apiFetch(url, { ...privateOrigin, signal: controller.signal, cache: "no-store" });
             data = await response.json().catch(() => null);
             if (data?.data?.code === "OutsideLocalArea") {
-              const error = new Error("The deliverer is currently outside the local delivery area.");
+              const error = new Error("The deliverer is outside the supported route radius.");
               (error as Error & { outsideArea?: boolean }).outsideArea = true;
+              throw error;
+            }
+            if (response.status === 429) {
+              const error = new Error(data?.msg ?? "The routing service is busy. Please wait before trying again.") as Error & { rateLimited?: boolean; retryAfterMs?: number };
+              error.rateLimited = true;
+              error.retryAfterMs = retryAfterMilliseconds(response.headers.get("Retry-After"));
               throw error;
             }
             if (response.status === 404 || data?.data?.code === "NoRoute" || data?.data?.code === "NoSegment" || (response.ok && !data?.data?.points?.length)) {
@@ -566,9 +835,11 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
             if (!response.ok) throw new Error("Routing provider unavailable.");
             break;
           } catch (error) {
-            if (controller.signal.aborted || (error as Error & { noRoute?: boolean; outsideArea?: boolean }).noRoute || (error as Error & { outsideArea?: boolean }).outsideArea || attempt === 2) throw error;
+            const failure = error as Error & { noRoute?: boolean; outsideArea?: boolean; rateLimited?: boolean; retryAfterMs?: number };
+            if (controller.signal.aborted || failure.noRoute || failure.outsideArea || attempt === 2 || (failure.rateLimited && (failure.retryAfterMs ?? 1000) > 10_000)) throw error;
+            const retryDelay = failure.rateLimited ? (failure.retryAfterMs ?? 1000) + Math.floor(Math.random() * 250) : 400 * (2 ** attempt);
             await new Promise<void>((resolve, reject) => {
-              const retryTimer = window.setTimeout(resolve, 400 * (2 ** attempt));
+              const retryTimer = window.setTimeout(resolve, retryDelay);
               controller.signal.addEventListener("abort", () => { window.clearTimeout(retryTimer); reject(new DOMException("Aborted", "AbortError")); }, { once: true });
             });
           }
@@ -577,23 +848,60 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
         const route = data.data;
         const points = route.points.map(([lat, lng]: [number, number]) => [lat, lng] as L.LatLngTuple);
         if (points.length < 2 || points.some(point => !isValidLocation(point))) throw new Error("Invalid route response.");
-        const minutes = Number.isFinite(route.duration) ? Math.max(1, Math.round(route.duration / 60)) : 0;
-        const miles = Number.isFinite(route.distance) ? Math.round((route.distance / 1609.344) * 10) / 10 : 0;
+        const geometry: RouteGeometry = { points, distanceMeters: route.distance, durationSeconds: route.duration };
+        routeGeometryRef.current = geometry;
         routeLine.current?.remove();
         routeLine.current = L.polyline(points, routeStyle).addTo(map);
-        const details = { minutes, miles };
+        const details = routeSummary(geometry, currentUserLocation ?? request.origin);
         setRouteDetails(details);
-        routeCache.current.set(request.cacheKey, { points, ...details, expiresAt: Date.now() + 5 * 60_000 });
+        setProviderRetryUntil(0);
+        if (routeRetryAfterTimer.current != null) { window.clearTimeout(routeRetryAfterTimer.current); routeRetryAfterTimer.current = null; }
+        routeCache.current.set(request.cacheKey, { ...geometry, expiresAt: Date.now() + 5 * 60_000 });
         while (routeCache.current.size > 30) routeCache.current.delete(routeCache.current.keys().next().value!);
+        routeAutoRetryCount.current = 0;
+        routeRetryAfter.current = 0;
+        if (routeAutoRetryTimer.current != null) { window.clearTimeout(routeAutoRetryTimer.current); routeAutoRetryTimer.current = null; }
+        offRouteSamples.current = { since: 0, count: 0 };
+        if (targetChanged) {
+          followLocationRef.current = details.miles < 5;
+          setFollowLocation(details.miles < 5);
+          map.fitBounds(L.latLngBounds(points), { padding: [36, 36], maxZoom: 16, animate: false });
+        }
       } catch (error) {
         if (routeController.current !== controller || routeMap.current !== map) return;
-        noRouteFailure.current = { targetKey: request.targetKey, origin: request.origin };
+        const routingFailure = error as Error & { outsideArea?: boolean; noRoute?: boolean; rateLimited?: boolean; retryAfterMs?: number };
+        noRouteFailure.current = routingFailure.noRoute
+          ? { targetKey: request.targetKey, origin: request.origin }
+          : null;
         routeLine.current?.remove();
         routeLine.current = null;
+        routeGeometryRef.current = null;
         setRouteDetails(null);
-        setRouteError((error as Error & { outsideArea?: boolean }).outsideArea
-          ? "The deliverer is currently outside the local delivery area."
-          : "Directions are temporarily unavailable.");
+        setRouteError(routingFailure.outsideArea
+          ? canRouteFromOwnLocation ? "Your location is outside the supported route radius." : "The deliverer is outside the supported route radius."
+          : routingFailure.noRoute
+            ? "No route was found for this travel mode. Try another mode or check the pickup location."
+            : routingFailure.rateLimited
+              ? `${routingFailure.message} Retry after ${Math.ceil((routingFailure.retryAfterMs ?? 1000) / 1000)} seconds.`
+            : "The routing service is temporarily unavailable. Try again shortly.");
+        if (routingFailure.rateLimited) {
+          const wait = routingFailure.retryAfterMs ?? 1000;
+          setProviderRetryUntil(Date.now() + wait);
+          if (routeRetryAfterTimer.current != null) window.clearTimeout(routeRetryAfterTimer.current);
+          routeRetryAfterTimer.current = window.setTimeout(() => {
+            routeRetryAfterTimer.current = null;
+            setProviderRetryUntil(0);
+          }, wait);
+        }
+        if (!routingFailure.noRoute && !routingFailure.outsideArea && !routingFailure.rateLimited && routeAutoRetryCount.current < 3 && routeAutoRetryTimer.current == null) {
+          routeAutoRetryCount.current += 1;
+          const delay = Math.min(120_000, 30_000 * (2 ** (routeAutoRetryCount.current - 1)));
+          routeRetryAfter.current = Date.now() + delay;
+          routeAutoRetryTimer.current = window.setTimeout(() => {
+            routeAutoRetryTimer.current = null;
+            setDirectionsRequestVersion(version => version + 1);
+          }, delay);
+        }
       } finally {
         window.clearTimeout(timeout);
         if (routeController.current === controller) setRouteLoading(false);
@@ -601,13 +909,13 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     };
 
     if (routeRequestTimer.current != null) return;
-    const waitMs = targetChanged ? Math.max(0, 750 - (Date.now() - lastRouteRequestedAt.current)) : Math.max(0, 30_000 - (Date.now() - lastRouteRequestedAt.current));
+    const waitMs = targetChanged ? 0 : Math.max(0, 30_000 - (Date.now() - lastRouteRequestedAt.current));
     routeRequestTimer.current = window.setTimeout(() => {
       routeRequestTimer.current = null;
       const latest = latestRouteRequest.current;
       if (latest) void runRouteRequest(latest);
     }, waitMs);
-  }, [selectedRequest.id, selectedRequest.deliveryVersion, isDelivery, mode, currentUserLocation, sharedAcceptorLocation, isHelper, isRequester, questStatus, routeDestination, trackingDropoff, routeBand, directionsRequested, directionsRequestVersion, showDistantAcceptor, acceptorInViewport]);
+  }, [selectedRequest.id, selectedRequest.deliveryVersion, isDelivery, mode, currentUserLocation, currentPositionMetadata, sharedAcceptorLocation, sharedAcceptorFresh, isHelper, isRequester, canRouteFromOwnLocation, questStatus, routeDestination, trackingDropoff, routeBand, directionsRequested, directionsRequestVersion, showDistantAcceptor, acceptorInViewport]);
   async function advanceQuest() {
     if (actionBusy || !isHelper) return;
     setStageError("");
@@ -628,6 +936,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   async function toggleLocationSharing() {
     if (!isHelper || questStatus !== "in_progress" || locationSharingBusy) return;
     const enabled = !locationSharingEnabled;
+    permissionRevokedStop.current = false;
     setLocationSharingBusy(true);
     setLocationError("");
     try {
@@ -638,8 +947,14 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       });
       const result = await response.json().catch(() => null);
       if (!response.ok) throw new Error(result?.msg ?? "Could not update location sharing.");
+      locationSharingEnabledRef.current = result.enabled === true;
       setLocationSharingEnabled(result.enabled === true);
-      if (!result.enabled) setCurrentUserLocation(null);
+      if (result.enabled === true && latestPickupFix.current) void syncHelperLocation(latestPickupFix.current);
+      if (!result.enabled) {
+        lastLocationSyncAttemptAt.current = 0;
+        setLastLocationSyncAt(null);
+        setLocationSyncError("");
+      }
     } catch (error) {
       setLocationError(error instanceof Error ? error.message : "Could not update location sharing.");
     } finally {
@@ -650,7 +965,13 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   function recenterRouteMap() {
     const target = routeOrigin ?? routeDestination;
     if (!target || !routeMap.current) return;
-    if (routeOrigin && isRequester && !acceptorInViewport) setShowDistantAcceptor(true);
+    if (routeOrigin && isRequester) {
+      if (!acceptorInViewport) setShowDistantAcceptor(true);
+      setAcceptorFollowMode(true);
+    } else if (routeOrigin && canRouteFromOwnLocation) {
+      followLocationRef.current = true;
+      setFollowLocation(true);
+    }
     routeMap.current.setView(target, Math.max(routeMap.current.getZoom(), 16), { animate: false });
   }
 
@@ -803,11 +1124,11 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   return (
 
 
-        <main className="isolate min-h-dvh bg-white lg:grid lg:h-[calc(100dvh-64px)] lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-x-3 lg:p-3">
+        <main className="active-quest-shell isolate min-h-dvh bg-white lg:grid lg:h-[calc(100dvh-64px)] lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-x-3 lg:p-3">
           <header className="relative z-[600] flex min-h-12 items-center justify-between gap-2 border-b border-neutral-200 px-4 text-neutral-950 lg:col-start-1 lg:row-start-1 lg:px-3">
             <button type="button" onClick={onBack} className="flex min-h-10 items-center gap-2 text-sm font-semibold hover:underline"><Icon name="arrow" size={16} /> {showDeliveryView && isRequester ? "Track your quest" : "Quest details"}</button>
             <div className="flex items-center gap-1">
-              {isHelper && otherKerb && onMessage && <button type="button" aria-label="Open quest chat" onClick={onMessage} className="grid h-10 w-10 place-items-center rounded-md hover:bg-neutral-100"><Icon name="chat" size={17} /></button>}
+              {(isHelper || (isRequester && !showDeliveryView)) && otherKerb && onMessage && <button type="button" aria-label="Open quest chat" onClick={onMessage} className="grid h-10 w-10 place-items-center rounded-md hover:bg-neutral-100 lg:hidden"><Icon name="chat" size={17} /></button>}
               {canReportDelivery && (isRequester || isHelper) && <div ref={deliveryMenuRef} className="relative w-fit">
                   <button type="button" aria-label="Delivery options" aria-expanded={deliveryMenuOpen} onClick={() => setDeliveryMenuOpen(open => !open)} className="grid h-10 w-10 place-items-center rounded-md text-xl font-semibold hover:bg-neutral-100">⋯</button>
                   {deliveryMenuOpen && <div className="absolute right-0 top-11 z-[700] min-w-44 rounded-lg border border-[#BED8D4] bg-white p-1 shadow-lg">
@@ -819,7 +1140,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
           </header>
 
 
-          <section style={{ "--quest-map-height": `${mapHeight}px` } as CSSProperties} className="relative h-[var(--quest-map-height)] min-h-[200px] border-b border-neutral-200 bg-[#e8eae0] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-hidden lg:rounded-xl lg:border">
+          <section style={{ "--quest-map-height": `${mapHeight}px` } as CSSProperties} className="quest-route-map relative h-[var(--quest-map-height)] min-h-[200px] border-b border-neutral-200 bg-[#e8eae0] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-hidden lg:rounded-xl lg:border">
 
 
             <div
@@ -837,7 +1158,9 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
             />
 
 
-            {showDeliveryView && questStatus === "in_progress" && <p className="pointer-events-none absolute left-4 top-3 z-[500] rounded-lg bg-white/95 px-3 py-2 text-xs font-semibold text-neutral-700 shadow-sm">{isRequester ? (trackingDropoff ? "Drop-off" : "Pickup") : (trackingDropoff ? "Route to drop-off" : "Route to pickup")}</p>}
+            {showDeliveryView && questStatus === "in_progress" && (isRequester
+              ? <p className="pointer-events-none absolute left-4 top-3 z-[500] rounded-lg bg-white/95 px-3 py-2 text-xs font-semibold text-neutral-700 shadow-sm">{trackingDropoff ? "Drop-off" : "Pickup"}</p>
+              : <button type="button" onClick={() => { setDirectionsCollapsed(false); requestDirections(); recenterRouteMap(); }} disabled={routeLoading} aria-label={`Open route to ${trackingDropoff ? "drop-off" : "pickup"}`} className="absolute left-4 top-3 z-[500] cursor-pointer rounded-lg bg-white px-3 py-2 text-xs font-semibold text-[#102A3A] shadow-sm transition hover:bg-white/90 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3] disabled:cursor-wait disabled:opacity-75">{routeLoading ? "Finding route…" : trackingDropoff ? "Route to drop-off" : "Route to pickup"}</button>)}
             <button type="button" onClick={() => resizeMapTo(mapExpanded ? defaultMapHeight : Math.round(window.innerHeight * 0.72))} aria-label={mapExpanded ? "Shrink map" : "Expand map"} className="absolute right-4 top-3 z-[500] grid h-9 w-9 place-items-center rounded-lg bg-white text-xl text-neutral-700 shadow-sm lg:hidden"><span aria-hidden="true">{mapExpanded ? "−" : "⛶"}</span></button>
             {directionsCollapsed ? <button type="button" onClick={() => setDirectionsCollapsed(false)} className="absolute bottom-4 right-4 z-[500] rounded-lg border border-[#BED8D4] bg-white px-4 py-2.5 text-sm font-bold text-[#08679e] shadow-[0_1px_3px_rgba(0,0,0,0.08)]">Directions</button> : <div ref={directionsRef} className="absolute bottom-4 right-4 z-[500] w-[min(320px,calc(100%-32px))] rounded-lg border border-[#BED8D4] bg-white p-1.5 shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
 
@@ -850,8 +1173,8 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
 
                 {transportModes.map((item) => (
-                  <button key={item.id} type="button" onClick={() => setMode(item.id)} aria-label={item.label} title={item.label} aria-pressed={mode === item.id}
-                    className={`flex flex-1 items-center justify-center rounded-md px-1.5 py-1 ${mode === item.id ? "bg-[#2081C3] text-white" : "text-slate-600 hover:bg-[#BED8D4]/40"}`}>
+                  <button key={item.id} type="button" onClick={() => setMode(item.id)} disabled={providerRetryUntil > Date.now()} aria-label={item.label} title={item.label} aria-pressed={mode === item.id}
+                    className={`flex flex-1 items-center justify-center rounded-md px-1.5 py-1 disabled:cursor-wait disabled:opacity-50 ${mode === item.id ? "bg-[#2081C3] text-white" : "text-slate-600 hover:bg-[#BED8D4]/40"}`}>
                     <Icon name={item.icon} size={18} />
                   </button>
                 ))}
@@ -879,15 +1202,20 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
                   </>
 
 
-                ) : <p className={`text-xs ${routeError ? "text-slate-500" : "text-slate-600"}`}>{routeError || (routeBand === "outside" ? "The deliverer is currently outside the local delivery area." : routeLoading ? "Finding directions…" : routeBand === "explicit" ? "The deliverer is nearby. Request directions when needed." : routeBand === "automatic" && mode !== "foot" ? "Walking directions calculate automatically nearby." : isHelper && questStatus === "in_progress" && locationSharingEnabled && !currentLocationResolved ? "Finding your current location…" : isRequester && questStatus === "in_progress" && !sharedAcceptorLocation ? "Waiting for a shared location…" : routeBand === "unavailable" ? "Directions are temporarily unavailable." : "Waiting for a valid location…")}</p>}
+                ) : <p className={`text-xs ${routeError ? "text-slate-500" : "text-slate-600"}`}>{routeError || (routeBand === "outside" ? canRouteFromOwnLocation ? "Your location is outside the supported route radius." : "The deliverer is outside the supported route radius." : routeLoading ? "Finding directions…" : routeBand === "explicit" || routeBand === "automatic" ? "The route appears automatically on the map." : canRouteFromOwnLocation && !currentLocationResolved ? "Finding your location to show the route…" : canRouteFromOwnLocation ? "Allow location access to show the route." : isRequester && questStatus === "in_progress" && !sharedAcceptorLocation ? "Waiting for a shared location…" : routeBand === "unavailable" ? "Directions are temporarily unavailable." : "Waiting for a valid location…")}</p>}
+                {routeBand === "outside" && routeDistanceKm != null && <p className="text-xs text-slate-600">{(routeDistanceKm / 1.609344).toFixed(1)} mi straight-line · automatic routing is available within {Math.round(ROUTING_CONFIG.localAreaKm / 1.609344)} mi.</p>}
+                {canRouteFromOwnLocation && currentPositionMetadata && <p className="text-[10px] text-slate-500">{Date.now() - currentPositionMetadata.at < 60_000 ? "GPS connected" : "GPS signal stale"} · ±{Math.round(currentPositionMetadata.accuracy)} m · updated {new Date(currentPositionMetadata.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>}
+                {canRouteFromOwnLocation && <p className="text-[10px] text-slate-500">Directions use the public OSRM service, which logs route requests. The requester sees your location only when live sharing is enabled.</p>}
+                {canRouteFromOwnLocation && locationSharingEnabled && lastLocationSyncAt && <p className="text-[10px] text-slate-500">Shared location updated {new Date(lastLocationSyncAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>}
+                {locationSyncError && <p role="status" className="text-[10px] text-amber-800">{locationSyncError}</p>}
                 {locationError && <p className="mt-1 text-[10px] text-slate-500">{locationError}</p>}
-                {isDelivery && isHelper && questStatus === "in_progress" && !currentUserLocation && !privateNavigationEnabled && !locationSharingEnabled && <button type="button" onClick={() => setPrivateNavigationEnabled(true)} className="mt-1 block text-left text-[10px] font-semibold text-[#08679e] underline">Use my location for directions</button>}
+                {canRouteFromOwnLocation && !currentUserLocation && currentLocationResolved && !privateNavigationEnabled && <button type="button" onClick={() => setPrivateNavigationEnabled(true)} className="mt-1 block text-left text-[10px] font-semibold text-[#08679e] underline">Use my location for directions</button>}
                 {isHelper && questStatus === "in_progress" && <button type="button" onClick={() => void toggleLocationSharing()} disabled={locationSharingBusy} aria-pressed={locationSharingEnabled} className="mt-1 text-left text-[10px] font-semibold text-[#08679e] underline disabled:opacity-60">{locationSharingBusy ? "Updating location sharing…" : locationSharingEnabled ? "Stop sharing my location" : "Share my live location with the requester"}</button>}
                 {isRequester && questStatus === "in_progress" && !locationSharingEnabled && <p className="mt-1 text-[10px] text-slate-500">The acceptor has not enabled location sharing.</p>}
                 {isRequester && questStatus === "in_progress" && locationSharingEnabled && !sharedAcceptorLocation && <p className="mt-1 text-[10px] text-slate-500">Waiting for the acceptor’s next location update.</p>}
+                {isRequester && questStatus === "in_progress" && locationSharingEnabled && sharedAcceptorLocation && sharedAcceptorUpdatedAt && <p className={`mt-1 text-[10px] ${sharedAcceptorFresh ? "text-emerald-700" : "text-amber-800"}`}>{sharedAcceptorFresh ? "Live location" : "Last known location · updates are stale"} · updated {new Date(sharedAcceptorUpdatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>}
                 {isRequester && questStatus === "in_progress" && trackingDropoff && sharedAcceptorLocation && <p className="mt-1 text-[10px] font-medium text-[#08679e]">Tracking the acceptor toward the drop-off location.</p>}
-                {questStatus === "in_progress" && routeBand === "explicit" && <button type="button" onClick={requestDirections} disabled={routeLoading || !routeOrigin || !routeDestination || Boolean(noRouteFailure.current?.targetKey === activeRouteKey)} className="mt-1 block text-left text-[10px] font-semibold text-[#08679e] underline disabled:opacity-50">{routeError ? "Directions unavailable" : directionsRequested ? "Directions requested" : "Get directions"}</button>}
-                {questStatus === "in_progress" && routeBand === "automatic" && mode !== "foot" && <button type="button" onClick={requestDirections} disabled={routeLoading || !routeOrigin || !routeDestination || Boolean(noRouteFailure.current?.targetKey === activeRouteKey)} className="mt-1 block text-left text-[10px] font-semibold text-[#08679e] underline disabled:opacity-50">{directionsRequested ? "Directions requested" : `Get ${mode === "cycling" ? "cycling" : "driving"} directions`}</button>}
+                {questStatus === "in_progress" && routeError && routeOrigin && routeDestination && routeBand !== "outside" && noRouteFailure.current?.targetKey !== activeRouteKey && <button type="button" onClick={requestDirections} disabled={routeLoading || providerRetryUntil > Date.now()} className="mt-1 block text-left text-[10px] font-semibold text-[#08679e] underline disabled:opacity-50">{providerRetryUntil > Date.now() ? "Routing service busy — wait before retrying" : "Try directions again"}</button>}
                 {isRequester && questStatus === "in_progress" && sharedAcceptorLocation && !acceptorInViewport && !showDistantAcceptor && <button type="button" onClick={showAcceptorOnMap} className="mt-1 block text-left text-[10px] font-semibold text-[#08679e] underline">Show acceptor on map</button>}
                 {isRequester && questStatus === "in_progress" && locationSharingEnabled && <button type="button" onClick={() => setAcceptorFollowMode(!followAcceptor)} disabled={!sharedAcceptorLocation} aria-pressed={followAcceptor} className="mt-1 block text-left text-[10px] font-semibold text-[#08679e] underline disabled:opacity-50">{followAcceptor ? "Stop following acceptor" : "Follow acceptor"}</button>}
 
@@ -913,7 +1241,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
               <button
 
 
-                onClick={() => { setAcceptorFollowMode(false); setShowDistantAcceptor(false); routeMap.current?.zoomIn(); }}
+                onClick={() => { followLocationRef.current = false; setFollowLocation(false); setAcceptorFollowMode(false); setShowDistantAcceptor(false); routeMap.current?.zoomIn(); }}
 
 
                 className="grid h-9 w-9 place-items-center border-b border-[#BED8D4] text-lg hover:bg-[#BED8D4]/25"
@@ -934,7 +1262,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
               <button
 
 
-                onClick={() => { setAcceptorFollowMode(false); setShowDistantAcceptor(false); routeMap.current?.zoomOut(); }}
+                onClick={() => { followLocationRef.current = false; setFollowLocation(false); setAcceptorFollowMode(false); setShowDistantAcceptor(false); routeMap.current?.zoomOut(); }}
 
 
                 className="grid h-9 w-9 place-items-center text-lg hover:bg-[#BED8D4]/25"
@@ -951,7 +1279,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
               </button>
 
-              <button type="button" onClick={recenterRouteMap} disabled={!routeOrigin && !routeDestination} title={routeOrigin ? "Recenter on current acceptor location" : "Recenter on quest location"} aria-label="Recenter map" className="grid h-9 w-9 place-items-center border-t border-[#BED8D4] text-[#08679e] hover:bg-[#BED8D4]/25 disabled:opacity-40"><Icon name="location" size={17} /></button>
+              <button type="button" onClick={recenterRouteMap} disabled={!routeOrigin && !routeDestination} title={routeOrigin ? canRouteFromOwnLocation ? "Recenter and follow your location" : "Recenter and follow the acceptor" : "Recenter on quest location"} aria-label={routeOrigin ? "Recenter and follow location" : "Recenter map"} aria-pressed={canRouteFromOwnLocation ? followLocation : isRequester ? followAcceptor : undefined} className="grid h-9 w-9 place-items-center border-t border-[#BED8D4] text-[#08679e] hover:bg-[#BED8D4]/25 disabled:opacity-40"><Icon name="location" size={17} /></button>
 
 
             </div>
@@ -982,7 +1310,9 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
 
 
-          <div className="mx-auto min-w-0 max-w-4xl px-4 pb-3 pt-4 lg:col-start-1 lg:row-start-2 lg:mx-0 lg:min-h-0 lg:max-w-none lg:overflow-y-auto lg:overscroll-contain lg:px-3" aria-label="Request details">
+          <div className="quest-details-sheet mx-auto min-w-0 max-w-4xl px-4 pb-3 pt-4 lg:col-start-1 lg:row-start-2 lg:mx-0 lg:min-h-0 lg:max-w-none lg:overflow-y-auto lg:overscroll-contain lg:px-3" aria-label="Request details" data-sheet-state={sheetState}>
+
+            <button type="button" className="quest-sheet-handle lg:hidden" aria-label={sheetState === "expanded" ? "Collapse quest details" : sheetState === "default" ? "Expand quest details" : "Open quest details"} aria-expanded={sheetState === "expanded"} onPointerDown={event => { sheetDragMoved.current = false; sheetDragStart.current = event.clientY; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={event => { if (sheetDragStart.current == null) return; const delta = event.clientY - sheetDragStart.current; sheetDragStart.current = null; if (Math.abs(delta) > 28) { sheetDragMoved.current = true; setSheetState(delta < 0 ? "expanded" : "collapsed"); } }} onClick={event => { if (sheetDragMoved.current) { event.preventDefault(); sheetDragMoved.current = false; return; } setSheetState(state => state === "collapsed" ? "default" : state === "default" ? "expanded" : "default"); }}><span aria-hidden="true" /></button>
 
 
             <section className="flex min-h-full flex-col">
@@ -996,40 +1326,62 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
                   <div className="min-w-0">
                     <h1 className="[overflow-wrap:anywhere] text-xl font-extrabold">{selectedRequest.title}</h1>
-                    <p className="mt-1 text-sm text-slate-500">Posted by {selectedRequest.poster}</p>
-                    <p className="mt-1 text-xs font-semibold capitalize text-slate-500">{selectedRequest.expired && questStatus === "open" ? "expired" : questStatus.replaceAll("_", " ")}</p>
-                    {(!isDelivery || !selectedRequest.deliveryStage) && <div className="mt-3 grid gap-2 rounded-xl border border-neutral-200 p-3 text-sm">
-                      <p className="min-w-0 break-words"><span className="font-bold text-slate-600">Pickup:</span> {selectedRequest.pickup || selectedRequest.location || "Location shown on the map"}</p>
-                      <p className="min-w-0 break-words"><span className="font-bold text-slate-600">Drop-off:</span> {selectedRequest.dropoff || (isDelivery ? deliveryPreviewText(selectedRequest.deliveryPreview) : "Not specified")}</p>
-                    </div>}
+                    <p className="mt-1 text-sm text-slate-500">
+                      Posted by{" "}
+                      {selectedRequest.requester && onViewUser ? (
+                        <button type="button" onClick={() => { if (selectedRequest.requester) onViewUser(selectedRequest.requester); }} className="font-semibold text-[var(--sq-link)] underline underline-offset-2 [overflow-wrap:anywhere]">
+                          {selectedRequest.poster}
+                        </button>
+                      ) : selectedRequest.poster}{" "}
+                      <span className="whitespace-nowrap">{selectedRequest.requesterRating != null ? `(${selectedRequest.requesterRating.toFixed(1)} / 5)` : "(No ratings yet)"}</span>
+                    </p>
+
                   </div>
 
 
                 </div>
 
 
-                <p className="text-xl font-semibold">${selectedRequest.reward}</p>
+                <div className="grid justify-items-end gap-1.5 text-right">
+                  <p className="whitespace-nowrap text-xl font-semibold">${selectedRequest.reward}</p>
+                  <p className="rounded-lg bg-[var(--sq-surface-selected)] px-2.5 py-1 text-xs font-semibold capitalize text-[var(--sq-text)]">
+                    {selectedRequest.expired && questStatus === "open" ? "expired" : questStatus.replaceAll("_", " ")}
+                  </p>
+                </div>
+                <div className="col-span-2 grid gap-2 text-sm">
+                  {selectedRequest.description?.trim() && selectedRequest.description.trim() !== selectedRequest.title?.trim() && (
+                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed">{selectedRequest.description}</p>
+                  )}
+                  {selectedRequest.end && <p className="text-slate-600"><span className="font-semibold">Deadline:</span> <time dateTime={selectedRequest.end}>{new Date(selectedRequest.end).toLocaleString()}</time></p>}
+                  {selectedRequest.imageUrl && <img src={selectedRequest.imageUrl} alt="Quest reference photo" className="max-h-48 max-w-full rounded-lg object-contain" />}
+                </div>
+                {(!isDelivery || !selectedRequest.deliveryStage) && <div className="col-span-2 grid gap-2 rounded-xl border border-neutral-200 p-3 text-sm">
+                  <p className="min-w-0 break-words"><span className="font-bold text-slate-600">{isDelivery || (selectedRequest.dropoff && selectedRequest.dropoff !== selectedRequest.pickup) ? "Pickup:" : "Location:"}</span> {selectedRequest.pickup || selectedRequest.location || "Location shown on the map"}</p>
+                  {(isDelivery || (selectedRequest.dropoff && selectedRequest.dropoff !== (selectedRequest.pickup || selectedRequest.location))) && <p className="min-w-0 break-words"><span className="font-bold text-slate-600">Drop-off:</span> {selectedRequest.dropoff || deliveryPreviewText(selectedRequest.deliveryPreview)}</p>}
+                </div>}
 
 
                 {stageError && !actionBusy && <p role="alert" className="mr-2 text-sm text-red-700">{stageError}</p>}
                 {isRequester && (questStatus === "open" || (isExpiredQuest && graceRemainingMs > 0)) && <div ref={manageMenuRef} className="relative"><button type="button" aria-label="Quest management" aria-expanded={manageMenuOpen} onClick={() => setManageMenuOpen(open => !open)} className="grid h-10 w-10 place-items-center rounded-md border border-[#BED8D4] text-xl font-bold hover:bg-[#E5F1F3]">⋯</button>{manageMenuOpen && <div className="absolute right-0 top-11 z-20 min-w-40 rounded-lg border border-[#BED8D4] bg-white p-1 shadow-lg">{isExpiredQuest ? <><button type="button" onClick={() => { setManageMenuOpen(false); setWorkflowError(""); setExtendDeadlineOpen(true); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Extend deadline</button><button type="button" onClick={() => { setManageMenuOpen(false); onEdit?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Repost quest</button></> : <button type="button" onClick={() => { setManageMenuOpen(false); onEdit?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Edit quest</button>}<button type="button" onClick={() => { setManageMenuOpen(false); onDelete?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold text-red-700 hover:bg-red-50">Delete quest</button></div>}</div>}
                 {!isRequester && !isHelper && questStatus === "open" && !selectedRequest.expired && <div className="col-span-2 grid gap-2"><button type="button" disabled={activeAcceptedQuestCount >= 3} onClick={() => onAccept?.()} className="min-h-11 rounded-full bg-neutral-950 px-5 py-2 text-sm font-bold text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-slate-400 lg:rounded-lg lg:bg-[#465f86] lg:disabled:bg-slate-400">{activeAcceptedQuestCount >= 3 ? "Quest limit reached (3/3)" : "Accept quest"}</button>{activeAcceptedQuestCount >= 3 && <p role="status" className="text-sm text-slate-600">You can have up to 3 active accepted quests. Finish or resolve one before accepting another.</p>}</div>}
-                {!isDelivery && (isRequester || isHelper) && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <div className="flex min-w-44 flex-col gap-2">
+                {!isDelivery && (isRequester || isHelper) && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <div className="col-span-2 flex flex-col gap-2">
+                  {isHelper && questStatus === "in_progress" && stage < 3 && <button type="button" disabled={actionBusy !== null || workflowBusy} onClick={() => { void advanceQuest(); }} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-[#2081C3] px-5 py-3 text-sm font-bold text-white hover:bg-[#176FA9] disabled:opacity-70">
+                    {actionBusy === "progress" ? <span role="status" aria-label="Saving progress" className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> : stage === 1 ? "Mark as In Progress" : "Mark pickup complete"}
+                  </button>}
                   {isRequester && questStatus === "in_progress" && <button type="button" onClick={() => { setWorkflowError(""); setCompletionOpen(true); }} className="inline-flex min-h-12 w-full items-center justify-center rounded-md bg-[#2081C3] px-5 py-3 text-sm font-bold text-white hover:bg-[#176FA9]">Mark as complete</button>}
                   {(isRequester || isHelper) && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <button type="button" disabled={actionBusy !== null} onClick={() => setCancelDialogOpen(true)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md border border-[#BED8D4] px-4 py-3 text-sm font-bold text-slate-600 hover:bg-[#E5F1F3] disabled:opacity-70">
                     {actionBusy === "cancel" ? <span role="status" aria-label="Cancelling" className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : "Cancel quest"}
                   </button>}
                 </div>}
 
-                {!isDelivery && isHelper && questStatus === "in_progress" && stage < 3 && <button type="button" disabled={actionBusy !== null || workflowBusy} onClick={() => { void advanceQuest(); }} className="inline-flex min-h-12 min-w-44 items-center justify-center gap-2 rounded-md bg-[#2081C3] px-5 py-3 text-sm font-bold text-white hover:bg-[#176FA9] disabled:opacity-70">
-                  {actionBusy === "progress" ? <span role="status" aria-label="Saving progress" className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> : stage === 1 ? "Mark as In Progress" : "Mark pickup complete"}
-                </button>}
+
 
 
               </div>}
 
               {showDeliveryView && <DeliveryProgress key={String(selectedRequest.id)} quest={selectedRequest}
                 requester={isRequester} helper={isHelper} currentKerb={currentKerb} now={countdownNow} onRefresh={onComplete}
+                onQuestUpdate={onQuestUpdate}
                 contact={participantContact} details={questDetails}
                 route={routeDetails ? { distance: `${routeDetails.miles} mi`, duration: formatRouteDuration(routeDetails.minutes), mode: mode === "foot" ? "Walking" : mode === "cycling" ? "Cycling" : "Driving" } : undefined}
                 getLocation={() => {
@@ -1047,7 +1399,6 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
               {isRequester && questStatus === "open" && selectedRequest.lastCancellation?.role === "acceptor" && <p className="mt-3 rounded-lg bg-[#EAF3F2] p-3 text-sm text-[#08679e]">The acceptor cancelled. Your quest has been reopened.</p>}
 
 
-              {!showDeliveryView && <>{questDetails}{participantContact}</>}
 
               {(isRequester || isHelper) && <section className={showDeliveryView && questStatus === "in_progress" && !workflowError ? "contents" : "mt-5 grid gap-4 border-t border-[#BED8D4] pt-5"}>
                 {cancelDialogOpen && <div className="fixed inset-0 z-[1000] grid place-items-center bg-[#102A3A]/50 p-4" onMouseDown={event => { if (event.target === event.currentTarget && actionBusy !== "cancel") setCancelDialogOpen(false); }}><section role="dialog" aria-modal="true" aria-labelledby="cancel-quest-title" className="w-full max-w-lg rounded-2xl border border-[#BED8D4] bg-[#F7F9F9] p-6 shadow-xl"><div className="mb-4 flex items-center justify-between"><h2 id="cancel-quest-title" className="text-xl font-extrabold">Cancel quest</h2><button type="button" disabled={actionBusy === "cancel"} onClick={() => setCancelDialogOpen(false)} aria-label="Close cancellation form" className="rounded-md p-2 hover:bg-[#BED8D4]/40 disabled:opacity-50"><Icon name="x" size={20} /></button></div><p className="text-sm text-slate-600">{isHelper ? "Your assignment will be cancelled. If the quest is eligible and its deadline is still open, it will return to the marketplace." : "This will cancel the quest for its current acceptor."}</p><form className="mt-4 grid gap-3" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); void cancelQuest(String(values.get("reason") ?? "").trim()); }}><label className="grid gap-1 text-sm font-semibold">Reason for cancellation<textarea name="reason" required minLength={3} maxLength={500} className="min-h-24 resize-none rounded-md border border-[#BED8D4] bg-white p-3 font-normal" placeholder="Briefly explain why you’re cancelling." /></label>{stageError && <p role="alert" className="text-sm text-red-700">{stageError}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={actionBusy === "cancel"} onClick={() => setCancelDialogOpen(false)} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold">Keep quest</button><button type="submit" disabled={actionBusy === "cancel"} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{actionBusy === "cancel" ? "Cancelling…" : "Confirm cancellation"}</button></div></form></section></div>}

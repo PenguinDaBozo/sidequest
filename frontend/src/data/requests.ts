@@ -1,4 +1,4 @@
-import type L from "leaflet";
+import L from "leaflet";
 export type DeliveryStage = "accepted" | "heading_to_pickup" | "arrived_at_pickup" | "picked_up" | "heading_to_dropoff" | "delivered";
 export type DeliveryFields = {
   deliveryStage?: DeliveryStage;
@@ -46,7 +46,8 @@ export type Request = DeliveryFields & {
   lastCancellation?: { role?: string; reason?: string; previousAcceptor?: string | null; at?: string | null } | null;
   questStage?: number;
   helper?: string | null;
-  helperLocation?: { lat: number; lng: number; updatedAt: string } | null;
+  helperLocation?: { lat: number; lng: number; accuracy?: number | null; heading?: number | null; speed?: number | null; updatedAt: string } | null;
+  helperLocationFresh?: boolean;
   locationSharingEnabled?: boolean;
   requester?: string | null;
   paymentMethod?: string | null;
@@ -73,7 +74,7 @@ export type Request = DeliveryFields & {
   reviews?: { questId: string; role: string; ratings: Record<string, number>; text: string; createdAt: string }[];
 };
 
-export type QuestAddress = { formattedAddress: string; lat: number; lng: number; provider?: string; providerPlaceId?: string; buildingName?: string; roomNumber?: string };
+export type QuestAddress = { formattedAddress: string; lat: number; lng: number; provider?: string; providerPlaceId?: string; buildingName?: string; buildingId?: string; locationType?: "mit_building" | "campus_location" | "street_address"; displayLabel?: string; streetAddress?: string; roomNumber?: string; roomNumberSource?: "user_provided"; additionalInstructions?: string };
 
 export const mapRequests: Request[] = [
   {
@@ -154,3 +155,26 @@ export const CAMBRIDGE_CENTER: L.LatLngTuple = [42.3604, -71.0942];
 export const MAP_TILE_URL =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
 export const MAP_TILE_OPTIONS = { attribution: "Tiles &copy; Esri", maxZoom: 19 };
+export function attachThemeAwareMapTiles(map: L.Map) {
+  let layer: L.TileLayer | null = null;
+  let activeTheme = "";
+  const updateLayer = () => {
+    const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    if (theme === activeTheme) return;
+    layer?.remove();
+    // Keep the reliable live street tiles in every palette. Darken the rendered
+    // tiles with CSS instead of swapping to a basemap service that may be unavailable.
+    layer = L.tileLayer(MAP_TILE_URL, MAP_TILE_OPTIONS).addTo(map);
+    const tiles = layer.getContainer();
+    if (tiles) tiles.classList.toggle("leaflet-theme-dark-tiles", theme === "dark");
+    activeTheme = theme;
+  };
+  const observer = new MutationObserver(updateLayer);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  updateLayer();
+  return () => {
+    observer.disconnect();
+    layer?.remove();
+    layer = null;
+  };
+}

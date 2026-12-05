@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import Icon from "./Icon";
 import useDismissible from "../hooks/useDismissible";
-import { addressPolicyError, isMatchingMITBuilding, isWithinMITCampus, resolveMITBuildingQuery } from "../data/addressPolicy";
+import { addressPolicyError, isMatchingMITBuilding, isWithinMITCampus, resolveMITBuildingQuery, type MITBuildingQuery } from "../data/addressPolicy";
 import { inputSchemas } from "../data/validation";
 import "./AddressLookup.css";
 
-export type GeocodedAddress = { address: string; lat: number; lng: number; provider?: string; providerPlaceId?: string; buildingName?: string; roomNumber?: string; title?: string; subtitle?: string };
+export type GeocodedAddress = { address: string; lat: number; lng: number; provider?: string; providerPlaceId?: string; buildingName?: string; buildingId?: string; roomNumber?: string; roomNumberSource?: "user_provided"; locationType?: "mit_building" | "campus_location" | "street_address"; displayLabel?: string; streetAddress?: string; additionalInstructions?: string; title?: string; subtitle?: string };
 
 type Props = {
   id: string;
@@ -17,6 +17,7 @@ type Props = {
   initialAddress?: GeocodedAddress | null;
   initialSuggestions?: GeocodedAddress[];
   onSelect: (address: GeocodedAddress | null) => void;
+  onUseTypedAddress?: (address: string) => void;
 };
 
 type PhotonFeature = {
@@ -42,7 +43,7 @@ type PhotonResponse = { features?: PhotonFeature[] };
 
 const MIT_CENTER = { lat: 42.3585, lng: -71.0935 };
 
-function formatFeature(feature: PhotonFeature, buildingQuery: boolean): GeocodedAddress | null {
+function formatFeature(feature: PhotonFeature, buildingQuery: MITBuildingQuery): GeocodedAddress | null {
   const coordinates = feature.geometry?.coordinates;
   if (!coordinates || !inputSchemas.coordinates(coordinates[1], coordinates[0])) return null;
   const [lng, lat] = coordinates;
@@ -51,20 +52,30 @@ function formatFeature(feature: PhotonFeature, buildingQuery: boolean): Geocoded
   const locality = [properties.district, properties.locality, properties.city, properties.county, properties.state, properties.postcode]
     .filter((value, index, values): value is string => Boolean(value) && values.indexOf(value) === index)
     .join(", ");
-  const title = buildingQuery ? properties.name || "" : properties.name || streetAddress || properties.city || properties.state || "Address";
+  const campusName = buildingQuery.location?.name;
+  const title = buildingQuery.isBuilding ? campusName || properties.name || "" : properties.name || streetAddress || properties.city || properties.state || "Address";
   const subtitle = [streetAddress, locality, properties.country].filter(Boolean).join(", ") || properties.name || "";
   const addressParts = [properties.name, streetAddress, locality, properties.country]
     .filter((value, index, values): value is string => Boolean(value) && values.indexOf(value) === index);
-  const address = buildingQuery ? [properties.name, subtitle].filter(Boolean).join(", ") : addressParts.join(", ") || subtitle || title;
+  const address = buildingQuery.isBuilding ? [title || properties.name, subtitle].filter((part, index, all): part is string => Boolean(part) && all.indexOf(part) === index).join(", ") : addressParts.join(", ") || subtitle || title;
   const providerPlaceId = properties.osm_type && properties.osm_id != null ? `${properties.osm_type}/${properties.osm_id}` : "";
-  return { address, lat, lng, title, subtitle, provider: "photon", providerPlaceId, ...(properties.name ? { buildingName: properties.name } : {}) };
+  const roomNumber = buildingQuery.roomNumber;
+  const locationType = buildingQuery.isBuilding ? "mit_building" : isWithinMITCampus(lat, lng) ? "campus_location" : "street_address";
+  return {
+    address, lat, lng, title, subtitle, displayLabel: title || address, locationType,
+    provider: "photon", providerPlaceId,
+    ...(properties.name ? { buildingName: campusName || properties.name } : campusName ? { buildingName: campusName } : {}),
+    ...(buildingQuery.buildingId ? { buildingId: buildingQuery.buildingId } : {}),
+    ...(streetAddress ? { streetAddress } : {}),
+    ...(roomNumber ? { roomNumber, roomNumberSource: "user_provided" as const } : {}),
+  };
 }
 
 function campusDistance(address: GeocodedAddress) {
   return (address.lat - MIT_CENTER.lat) ** 2 + (address.lng - MIT_CENTER.lng) ** 2;
 }
 
-export default function AddressLookup({ id, label, placeholder, initialValue = "", initialAddress = null, initialSuggestions = [], onSelect }: Props) {
+export default function AddressLookup({ id, label, placeholder, initialValue = "", initialAddress = null, initialSuggestions = [], onSelect, onUseTypedAddress }: Props) {
   const [query, setQuery] = useState(initialAddress?.address ?? initialValue);
   const [results, setResults] = useState<GeocodedAddress[]>(initialSuggestions);
   const [busy, setBusy] = useState(false);
@@ -122,7 +133,7 @@ export default function AddressLookup({ id, label, placeholder, initialValue = "
       setError("");
       const params = new URLSearchParams({
         q: building.query,
-        limit: "5",
+        limit: "10",
         lang: "en",
         lat: String(MIT_CENTER.lat),
         lon: String(MIT_CENTER.lng),
@@ -137,7 +148,7 @@ export default function AddressLookup({ id, label, placeholder, initialValue = "
           ? (payload.features ?? []).filter(feature => [feature.properties?.name, feature.properties?.ref, feature.properties?.osm_value].some(name => isMatchingMITBuilding(name, value)))
           : payload.features ?? [];
         const suggestions = buildingFeatures
-          .map(feature => formatFeature(feature, building.isBuilding))
+          .map(feature => formatFeature(feature, building))
           .filter((address): address is GeocodedAddress => Boolean(address)
             && (!building.isBuilding || isWithinMITCampus(address.lat, address.lng)))
           .sort((a, b) => campusDistance(a) - campusDistance(b));
@@ -205,13 +216,17 @@ export default function AddressLookup({ id, label, placeholder, initialValue = "
   }
 
   const showingResults = open && results.length > 0;
+  const resultGroups = [
+    { label: "MIT campus locations", matches: results.filter(result => result.locationType === "mit_building" || result.locationType === "campus_location") },
+    { label: "Street addresses", matches: results.filter(result => result.locationType === "street_address") },
+  ].filter(group => group.matches.length);
   return <div ref={rootRef} className="relative">
     <label htmlFor={id} className="text-sm font-semibold">{label}</label>
     <div role="search" className={`mt-1 flex items-center gap-2 rounded-lg border border-[#BED8D4] bg-white px-3 py-1 focus-within:border-[#2081C3] ${showingResults ? "rounded-b-none" : ""}`}>
       <Icon name="location" size={19} />
       <input
         ref={inputRef}
-        id={id}
+        id={id} name={id}
         value={query}
         onFocus={() => setOpen(query.trim().length >= 2)}
         onKeyDown={handleKeyDown}
@@ -229,13 +244,20 @@ export default function AddressLookup({ id, label, placeholder, initialValue = "
       {busy && <span role="status" aria-label="Loading address suggestions" className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[#2081C3] border-t-transparent" />}
       {query && <button type="button" onClick={clearAddress} aria-label={`Clear ${label.toLowerCase()}`} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-[#EAF3F2]"><Icon name="x" size={17} /></button>}
     </div>
+    {onUseTypedAddress && query.trim().length >= 8 && <button type="button" onClick={() => onUseTypedAddress(query.trim())} className="mt-2 min-h-10 text-left text-sm font-semibold text-[#08679e] underline underline-offset-2">Use typed street address</button>}
     {showingResults && <ul id={`${id}-suggestions`} role="listbox" aria-label={`${label} suggestions`} className="absolute left-0 right-0 top-full z-40 -mt-px max-h-64 overflow-y-auto rounded-b-lg border border-[#BED8D4] bg-white shadow-lg">
-      {results.map((result, index) => <li key={`${result.lat},${result.lng}`} role="presentation" className="border-b border-[#BED8D4]/70 last:border-b-0">
-        <button id={`${id}-suggestion-${index}`} type="button" role="option" aria-selected={activeIndex === index} onMouseEnter={() => setActiveIndex(index)} onClick={() => choose(result)} className={`flex w-full items-center gap-3 px-3 py-3 text-left ${activeIndex === index ? "bg-[#EAF3F2]" : "hover:bg-[#EAF3F2]"}`}>
-          <Icon name="location" size={19} />
-          <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{result.title ?? result.address}</span>{result.subtitle && <span className="mt-1 block truncate text-sm text-slate-500">{result.subtitle}</span>}</span>
-          <span aria-hidden="true" className="text-slate-500">↖</span>
-        </button>
+      {resultGroups.map(group => <li key={group.label} role="presentation">
+        <p className="sticky top-0 border-b border-[#BED8D4]/70 bg-[#F7F9F9] px-3 py-2 text-xs font-bold uppercase tracking-wide text-slate-500">{group.label}</p>
+        {group.matches.map(result => {
+          const index = results.indexOf(result);
+          return <div key={`${result.providerPlaceId || result.lat + "," + result.lng}-${result.title}`} role="presentation" className="border-b border-[#BED8D4]/70 last:border-b-0">
+            <button id={`${id}-suggestion-${index}`} type="button" role="option" aria-selected={activeIndex === index} onMouseEnter={() => setActiveIndex(index)} onClick={() => choose(result)} className={`flex w-full items-center gap-3 px-3 py-3 text-left ${activeIndex === index ? "bg-[#EAF3F2]" : "hover:bg-[#EAF3F2]"}`}>
+              <Icon name="location" size={19} />
+              <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{result.title ?? result.address}</span>{result.subtitle && <span className="mt-1 block truncate text-sm text-slate-500">{result.subtitle}</span>}{result.roomNumber && <span className="mt-1 block text-xs text-slate-500">Room {result.roomNumber} (user provided; not verified)</span>}</span>
+              <span aria-hidden="true" className="text-slate-500">↖</span>
+            </button>
+          </div>;
+        })}
       </li>)}
     </ul>}
     {error && <p role="alert" className="mt-1 text-xs text-red-700">{error}</p>}

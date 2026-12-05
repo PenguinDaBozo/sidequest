@@ -23,12 +23,13 @@ type Props = {
   route?: { distance: string; duration: string; mode: string };
   getLocation: () => { lat: number; lng: number; accuracy: number } | null;
   onRefresh: () => void;
+  onQuestUpdate?: (quest: Partial<Request>) => void;
   now: number;
   contact: ReactNode;
   details: ReactNode;
 };
 
-export default function DeliveryProgress({ quest: incomingQuest, requester, helper, currentKerb, route, getLocation, onRefresh, now, contact, details }: Props) {
+export default function DeliveryProgress({ quest: incomingQuest, requester, helper, currentKerb, route, getLocation, onRefresh, onQuestUpdate, now, contact, details }: Props) {
   const [latestQuest, setLatestQuest] = useState<Partial<Request> | null>(null);
   const quest = latestQuest ? { ...incomingQuest, ...latestQuest } : incomingQuest;
   const [busy, setBusy] = useState(false);
@@ -80,6 +81,7 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
     inFlight.current = true;
     setBusy(true);
     setError("");
+    setWarning("");
     try {
       const response = await apiFetch(`/api/requests/${quest.id}/delivery`, {
         method: "POST",
@@ -90,12 +92,20 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
       if (result?.proximityWarning) { setWarning(result.msg); return; }
       if (!response.ok) {
         if (response.status === 409) {
-          if (result?.data) setLatestQuest(result.data as Partial<Request>);
+          if (result?.data) {
+            const updatedQuest = result.data as Partial<Request>;
+            setLatestQuest(updatedQuest);
+            onQuestUpdate?.(updatedQuest);
+          }
           onRefresh();
         }
         throw new Error(result?.msg ?? "Could not update delivery progress.");
       }
-      if (result?.data) setLatestQuest(result.data as Partial<Request>);
+      if (result?.data) {
+        const updatedQuest = result.data as Partial<Request>;
+        setLatestQuest(updatedQuest);
+        onQuestUpdate?.(updatedQuest);
+      }
       dialog.current?.close();
       onRefresh();
     } catch (reason) {
@@ -173,7 +183,7 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
       </div>}
     </div>}
     {quest.deliveryCorrection?.state === "declined" && <p className="text-sm text-slate-600">The correction was declined. Use Report problem if it still needs resolution.</p>}
-    {(canAdvance || canReturn || canCorrect) && <div className="sticky bottom-0 z-10 mt-auto grid gap-2 bg-white pb-2 pt-2">
+    {(canAdvance || canReturn || canCorrect) && <div className="delivery-primary-actions sticky bottom-0 z-10 mt-auto grid gap-2 bg-white pb-2 pt-2">
       {canAdvance && <button type="button" disabled={busy} className={primaryClass} onClick={() => pickingUp || index === 4 ? openDialog("milestone") : void update("advance")}>{actions[index]}</button>}
       {(canReturn || canCorrect) && <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm font-semibold text-[#465f86]">
         {canReturn && <button type="button" disabled={busy} onClick={() => void update("back")}>Return to previous stage</button>}

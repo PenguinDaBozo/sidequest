@@ -6,3 +6,11 @@
   -webkit-box-shadow: 0 0 0 1000px #fff inset;
   box-shadow: 0 0 0 1000px #fff inset;
 }
+
+html[data-theme="dark"] .address-lookup-input:-webkit-autofill,
+html[data-theme="dark"] .address-lookup-input:-webkit-autofill:hover,
+html[data-theme="dark"] .address-lookup-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #edf4f7;
+  -webkit-box-shadow: 0 0 0 1000px #12222b inset;
+  box-shadow: 0 0 0 1000px #12222b inset;
+}

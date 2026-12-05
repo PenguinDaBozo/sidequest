@@ -1,8 +1,15 @@
 const { createHash } = require("node:crypto");
 const { EJSON, ObjectId } = require("bson");
+const { logDatabaseWrite } = require("./db-write-context.js");
 
-const ejson = value => EJSON.stringify(value, { relaxed: false });
-const parseEjson = value => EJSON.parse(value, { relaxed: false });
+// App validation and JSON APIs expect BSON numeric values to be plain JS numbers.
+// Strict Extended JSON deserializes $numberInt/$numberDouble into BSON wrapper
+// objects, which makes Number.isSafeInteger(deliveryVersion) and coordinate
+// validation fail after a D1 round trip. Relaxed EJSON still preserves dates,
+// ObjectIds, binary values, and other BSON types while returning numbers as
+// ordinary primitives.
+const ejson = value => EJSON.stringify(value, { relaxed: true });
+const parseEjson = value => EJSON.parse(value, { relaxed: true });
 const CHUNK_BYTES = 32 * 1024;
 
 function documentKey(id) { return ejson(id); }
@@ -265,6 +272,76 @@ function uniqueKeys(collection, document) {
     return keys;
 }
 
+function epoch(value) {
+    if (value == null) return null;
+    const timestamp = value instanceof Date ? value.getTime() : Date.parse(value);
+    return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+function textId(value) {
+    if (value == null) return null;
+    return value instanceof ObjectId ? value.toHexString() : String(value);
+}
+
+function relationalRow(collection, source) {
+    const document = clone(source);
+    // Old records may still carry an embedded coordinate snapshot. New quest
+    // payloads only store the sharing switch; coordinates live in their own table.
+    if (collection === "requests") delete document.helperLocation;
+    const payload = ejson(document);
+    if (collection === "users") return {
+        table: "sidequest_users", key: "id", id: documentKey(document._id),
+        columns: ["kerb", "identity_provider", "external_identity_id", "email", "username", "display_name", "created_at", "last_active_at", "payload"],
+        values: [document.kerb ?? null, document.identityProvider ?? null, document.externalIdentityId ?? null,
+            document.email ?? null, document.username ?? null, document.username ?? null,
+            epoch(document.createdAt), epoch(document.lastActiveAt), payload],
+    };
+    if (collection === "requests") {
+        const values = uniqueKeys(collection, document);
+        const idempotency = typeof document.idempotencyKey === "string" ? document.idempotencyKey : null;
+        return {
+            table: "sidequest_quests", key: "id", id: documentKey(document._id),
+            columns: ["status", "requester_id", "requester", "helper_id", "helper", "created_at", "expires_at", "reward_cents", "idempotency_key", "location_sharing_enabled", "payload"],
+            values: [document.status == null ? null : String(document.status), textId(document.requesterId), document.requester ?? null,
+                textId(document.helperId), document.helper ?? null, epoch(document.createdAt), epoch(document.end ?? document.expiresAt),
+                Number.isSafeInteger(document.rewardCents) ? document.rewardCents : Number.isFinite(Number(document.pay)) ? Math.round(Number(document.pay) * 100) : null,
+                idempotency, document.locationSharingEnabled === true ? 1 : 0, payload],
+            uniqueKeys: values,
+        };
+    }
+    const keys = uniqueKeys(collection, document).map(key => ejson([key.name, key.key]));
+    return {
+        table: "sidequest_records", key: "record_id", id: documentKey(document._id),
+        collection,
+        columns: ["unique_one", "unique_two", "created_at", "expires_at", "owner_id", "request_id", "payload"],
+        values: [keys[0] ?? null, keys[1] ?? null, epoch(document.createdAt), epoch(document.expiresAt), textId(document.ownerId), textId(document.requestId), payload],
+    };
+}
+
+function relationalInsert(statement, row, version = 0) {
+    const columns = row.collection
+        ? ["collection", "record_id", ...row.columns, "version"]
+        : [row.key, ...row.columns, "version"];
+    const values = row.collection ? [row.collection, row.id, ...row.values, version] : [row.id, ...row.values, version];
+    return statement.prepare(`INSERT INTO ${row.table} (${columns.join(", ")}) VALUES (${values.map(() => "?").join(", ")})`).bind(...values);
+}
+
+function relationalUpdate(statement, row, previousRow, version) {
+    const changed = row.columns.map((column, index) => ({ column, value: row.values[index], previous: previousRow.values[index] }))
+        .filter(item => !Object.is(item.value, item.previous));
+    if (!changed.length) return null;
+    const where = row.collection ? "collection = ? AND record_id = ? AND version = ?" : `${row.key} = ? AND version = ?`;
+    const bindings = row.collection ? [row.collection, row.id, version] : [row.id, version];
+    return statement.prepare(`UPDATE ${row.table} SET ${changed.map(({ column }) => `${column} = ?`).join(", ")}, version = version + 1 WHERE ${where}`)
+        .bind(...changed.map(({ value }) => value), ...bindings);
+}
+
+function relationalDelete(statement, row, version) {
+    const where = row.collection ? "collection = ? AND record_id = ? AND version = ?" : `${row.key} = ? AND version = ?`;
+    const bindings = row.collection ? [row.collection, row.id, version] : [row.id, version];
+    return statement.prepare(`DELETE FROM ${row.table} WHERE ${where}`).bind(...bindings);
+}
+
 function duplicateKey(error) {
     if (/UNIQUE constraint failed|PRIMARY KEY constraint failed/i.test(String(error?.message ?? ""))) {
         const duplicate = new Error("Duplicate key.");
@@ -445,6 +522,32 @@ class D1Database {
     }
     async command() { await this.binding.prepare("SELECT 1 AS ping").first(); return { ok: 1 }; }
     async loadCollection(collection) {
+        const documents = new Map();
+        if (collection !== "images") {
+            let rows;
+            if (collection === "users") {
+                rows = await this.binding.prepare("SELECT id AS record_id, payload, version FROM sidequest_users").all();
+            } else if (collection === "requests") {
+                rows = await this.binding.prepare("SELECT id AS record_id, payload, version FROM sidequest_quests").all();
+            } else {
+                rows = await this.binding.prepare("SELECT record_id, payload, version FROM sidequest_records WHERE collection = ?").bind(collection).all();
+            }
+            for (const row of rows.results ?? []) {
+                const document = parseEjson(row.payload);
+                documents.set(row.record_id, {
+                    document,
+                    originalDocument: clone(document),
+                    version: row.version ?? 0,
+                    originalVersion: row.version ?? 0,
+                    originalKey: row.record_id,
+                    originalChunks: [],
+                    originalUniqueKeys: uniqueKeys(collection, document),
+                    storage: "relational",
+                    deleted: false,
+                });
+            }
+        }
+
         const result = await this.binding.prepare(
             "SELECT d.document_id, d.byte_count, d.sha256, d.version, c.part, c.content " +
             "FROM sidequest_migration_documents d LEFT JOIN sidequest_migration_chunks c " +
@@ -460,14 +563,44 @@ class D1Database {
             }
             if (row.content != null) entry.chunks.push(Buffer.from(row.content));
         }
-        const documents = new Map();
         for (const [key, entry] of grouped) {
+            if (documents.has(key)) continue;
             const payload = Buffer.concat(entry.chunks);
             if (payload.length !== entry.byteCount || createHash("sha256").update(payload).digest("hex") !== entry.sha256) {
                 throw new Error("A D1 quest record failed its integrity check.");
             }
             const document = parseEjson(payload.toString("utf8"));
-            documents.set(key, { document, version: entry.version, originalVersion: entry.version, originalKey: key, deleted: false });
+            documents.set(key, {
+                document,
+                originalDocument: clone(document),
+                version: entry.version,
+                originalVersion: entry.version,
+                originalKey: key,
+                originalChunks: entry.chunks,
+                originalUniqueKeys: uniqueKeys(collection, document),
+                storage: "legacy",
+                deleted: false,
+            });
+        }
+
+        if (collection === "requests" && documents.size) {
+            const live = await this.binding.prepare(
+                "SELECT quest_id, helper_id, lat, lng, accuracy, heading, speed, updated_at FROM sidequest_live_locations",
+            ).all();
+            const locations = new Map((live.results ?? []).map(row => [row.quest_id, row]));
+            for (const [key, entry] of documents) {
+                const request = entry.document;
+                const location = locations.get(key);
+                if (location && request.status === "in_progress" && request.locationSharingEnabled === true) {
+                    request.helperLocation = {
+                        lat: Number(location.lat), lng: Number(location.lng),
+                        accuracy: location.accuracy == null ? null : Number(location.accuracy),
+                        heading: location.heading == null ? null : Number(location.heading),
+                        speed: location.speed == null ? null : Number(location.speed),
+                        updatedAt: new Date(Number(location.updated_at)),
+                    };
+                }
+            }
         }
         return documents;
     }
@@ -481,7 +614,10 @@ class D1Database {
         const records = await this.records(collection, session);
         if (records.some(entry => !entry.deleted && entry.originalKey === key)) throw duplicateKey(new Error("PRIMARY KEY constraint failed"));
         this.assertUnique(collection, document, session);
-        session.collections.get(collection).set(key, { document: clone(document), version: 0, originalVersion: null, originalKey: key, deleted: false });
+        session.collections.get(collection).set(key, {
+            document: clone(document), originalDocument: null, version: 0, originalVersion: null, originalKey: key,
+            originalChunks: [], originalUniqueKeys: [], storage: "relational", deleted: false,
+        });
         return { acknowledged: true, insertedId: document._id };
     }
     async stageUpdate(collection, entry, document, session) {
@@ -489,7 +625,17 @@ class D1Database {
         const state = session.collections.get(collection);
         const key = documentKey(document._id);
         state.delete(entry.originalKey);
-        state.set(key, { document: clone(document), version: entry.version, originalVersion: entry.originalVersion, originalKey: entry.originalKey, deleted: false });
+        state.set(key, {
+            document: clone(document),
+            originalDocument: entry.originalDocument ?? clone(entry.document),
+            version: entry.version,
+            originalVersion: entry.originalVersion,
+            originalKey: entry.originalKey,
+            originalChunks: entry.originalChunks ?? [],
+            originalUniqueKeys: entry.originalUniqueKeys ?? [],
+            storage: entry.storage ?? "relational",
+            deleted: false,
+        });
     }
     async stageDelete(collection, entry, session) {
         session.collections.get(collection).set(entry.originalKey, { ...entry, deleted: true });
@@ -521,43 +667,179 @@ class D1Database {
         }
     }
     async commit(session) {
-        const statements = [this.binding.prepare("DELETE FROM sidequest_write_guards")];
+        const statements = [];
+        const changedCollections = new Set();
+        let changedRecords = 0;
+        const appendConflictGuard = () => statements.push(this.binding.prepare(
+            // Successful CAS updates add no guard row. A stale write attempts to
+            // insert 0 and fails the CHECK constraint, rolling back the batch.
+            "INSERT INTO sidequest_write_guards (ok) SELECT 0 WHERE changes() = 0",
+        ));
         for (const [collection, records] of session.collections) for (const entry of records.values()) {
             const oldKey = entry.originalKey;
             const oldVersion = entry.originalVersion;
             if (oldVersion == null && entry.deleted) continue;
-            if (oldVersion != null) {
-                statements.push(this.binding.prepare(
-                    "DELETE FROM sidequest_migration_chunks WHERE collection = ? AND document_id = ?",
-                ).bind(collection, oldKey));
-                statements.push(this.binding.prepare(
-                    "DELETE FROM sidequest_unique_keys WHERE collection = ? AND document_id = ?",
-                ).bind(collection, oldKey));
-                statements.push(this.binding.prepare(
-                    "DELETE FROM sidequest_migration_documents WHERE collection = ? AND document_id = ? AND version = ?",
-                ).bind(collection, oldKey, oldVersion));
-                statements.push(this.binding.prepare("INSERT INTO sidequest_write_guards (ok) VALUES (changes())"));
+            const statementStart = statements.length;
+
+            // Keep oversized uploaded images chunked. All normal API records now
+            // use a single relational row per record.
+            if (collection === "images") {
+                const id = documentKey(entry.document._id);
+                const encoded = entry.deleted ? null : Buffer.from(ejson(entry.document), "utf8");
+                const digest = encoded ? createHash("sha256").update(encoded).digest("hex") : null;
+                const nextChunks = encoded
+                    ? Array.from({ length: Math.ceil(encoded.length / CHUNK_BYTES) }, (_, part) => encoded.subarray(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES))
+                    : [];
+                if (oldVersion != null && !entry.deleted && entry.storage === "legacy" && id === oldKey) {
+                    statements.push(this.binding.prepare(
+                        "UPDATE sidequest_migration_documents SET version = ?, byte_count = ?, sha256 = ? WHERE collection = ? AND document_id = ? AND version = ?",
+                    ).bind(oldVersion + 1, encoded.length, digest, collection, oldKey, oldVersion));
+                    appendConflictGuard();
+                    const oldChunks = entry.originalChunks ?? [];
+                    const sharedChunkCount = Math.min(oldChunks.length, nextChunks.length);
+                    for (let part = 0; part < sharedChunkCount; part++) if (Buffer.compare(oldChunks[part], nextChunks[part]) !== 0) {
+                        statements.push(this.binding.prepare("UPDATE sidequest_migration_chunks SET content = ? WHERE collection = ? AND document_id = ? AND part = ?")
+                            .bind(nextChunks[part], collection, id, part));
+                    }
+                    if (oldChunks.length > nextChunks.length) statements.push(this.binding.prepare(
+                        "DELETE FROM sidequest_migration_chunks WHERE collection = ? AND document_id = ? AND part >= ?",
+                    ).bind(collection, id, nextChunks.length));
+                    for (let part = oldChunks.length; part < nextChunks.length; part++) statements.push(this.binding.prepare(
+                        "INSERT INTO sidequest_migration_chunks (collection, document_id, part, content) VALUES (?, ?, ?, ?)",
+                    ).bind(collection, id, part, nextChunks[part]));
+                    if (statements.length > statementStart) {
+                        changedCollections.add(collection);
+                        changedRecords++;
+                    }
+                    continue;
+                }
+                if (oldVersion != null) {
+                    statements.push(this.binding.prepare("DELETE FROM sidequest_migration_chunks WHERE collection = ? AND document_id = ?").bind(collection, oldKey));
+                    statements.push(this.binding.prepare("DELETE FROM sidequest_unique_keys WHERE collection = ? AND document_id = ?").bind(collection, oldKey));
+                    statements.push(this.binding.prepare("DELETE FROM sidequest_migration_documents WHERE collection = ? AND document_id = ? AND version = ?").bind(collection, oldKey, oldVersion));
+                    appendConflictGuard();
+                }
+                if (!entry.deleted) {
+                    statements.push(this.binding.prepare("INSERT INTO sidequest_migration_documents (collection, document_id, version, byte_count, sha256) VALUES (?, ?, ?, ?, ?)")
+                        .bind(collection, id, oldVersion == null ? 0 : oldVersion + 1, encoded.length, digest));
+                    for (let part = 0; part < nextChunks.length; part++) statements.push(this.binding.prepare(
+                        "INSERT INTO sidequest_migration_chunks (collection, document_id, part, content) VALUES (?, ?, ?, ?)",
+                    ).bind(collection, id, part, nextChunks[part]));
+                }
+                if (statements.length > statementStart) {
+                    changedCollections.add(collection);
+                    changedRecords++;
+                }
+                continue;
             }
-            if (entry.deleted) continue;
-            const encoded = Buffer.from(ejson(entry.document), "utf8");
-            const id = documentKey(entry.document._id);
-            const version = oldVersion == null ? 0 : oldVersion + 1;
-            const digest = createHash("sha256").update(encoded).digest("hex");
-            statements.push(this.binding.prepare(
-                "INSERT INTO sidequest_migration_documents (collection, document_id, version, byte_count, sha256) VALUES (?, ?, ?, ?, ?)",
-            ).bind(collection, id, version, encoded.length, digest));
-            for (let offset = 0; offset < encoded.length; offset += CHUNK_BYTES) {
-                statements.push(this.binding.prepare(
-                    "INSERT INTO sidequest_migration_chunks (collection, document_id, part, content) VALUES (?, ?, ?, ?)",
-                ).bind(collection, id, offset / CHUNK_BYTES, encoded.subarray(offset, offset + CHUNK_BYTES)));
+
+            const row = relationalRow(collection, entry.document);
+            if (oldVersion != null && entry.storage === "relational") {
+                if (entry.deleted) {
+                    statements.push(relationalDelete(this.binding, row, oldVersion));
+                    appendConflictGuard();
+                } else {
+                    const previousRow = relationalRow(collection, entry.originalDocument ?? entry.document);
+                    const update = relationalUpdate(this.binding, row, previousRow, oldVersion);
+                    if (!update) continue;
+                    statements.push(update);
+                    appendConflictGuard();
+                }
+            } else {
+                if (oldVersion != null) {
+                    statements.push(this.binding.prepare("DELETE FROM sidequest_migration_chunks WHERE collection = ? AND document_id = ?").bind(collection, oldKey));
+                    statements.push(this.binding.prepare("DELETE FROM sidequest_unique_keys WHERE collection = ? AND document_id = ?").bind(collection, oldKey));
+                    statements.push(this.binding.prepare("DELETE FROM sidequest_migration_documents WHERE collection = ? AND document_id = ? AND version = ?").bind(collection, oldKey, oldVersion));
+                    appendConflictGuard();
+                }
+                if (!entry.deleted) {
+                    statements.push(relationalInsert(this.binding, row, oldVersion == null ? 0 : oldVersion + 1));
+                    if (collection === "requests" && entry.document.status === "in_progress" && entry.document.locationSharingEnabled === true
+                        && entry.document.category === "Delivery" && entry.document.helperLocation) {
+                        const location = entry.document.helperLocation;
+                        const updatedAt = epoch(location.updatedAt);
+                        if (Number.isFinite(Number(location.lat)) && Number(location.lat) >= -90 && Number(location.lat) <= 90
+                            && Number.isFinite(Number(location.lng)) && Number(location.lng) >= -180 && Number(location.lng) <= 180
+                            && updatedAt != null && Date.now() - updatedAt >= 0 && Date.now() - updatedAt < 10 * 60 * 1000) {
+                            statements.push(this.binding.prepare(
+                                "INSERT OR IGNORE INTO sidequest_live_locations (quest_id, helper_id, lat, lng, accuracy, heading, speed, updated_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                            ).bind(row.id, String(entry.document.helperId ?? ""), Number(location.lat), Number(location.lng), location.accuracy ?? null,
+                                location.heading ?? null, location.speed ?? null, updatedAt));
+                        }
+                    }
+                }
             }
-            for (const key of uniqueKeys(collection, entry.document)) {
-                statements.push(this.binding.prepare(
-                    "INSERT INTO sidequest_unique_keys (collection, index_name, key, document_id) VALUES (?, ?, ?, ?)",
-                ).bind(collection, key.name, key.key, id));
+            if (collection === "requests" && (entry.deleted || entry.document.status !== "in_progress" || entry.document.locationSharingEnabled !== true)) {
+                statements.push(this.binding.prepare("DELETE FROM sidequest_live_locations WHERE quest_id = ?").bind(row.id));
+            }
+            if (statements.length > statementStart) {
+                changedCollections.add(collection);
+                changedRecords++;
             }
         }
-        if (statements.length > 1) await this.binding.batch(statements);
+        if (statements.length) {
+            const results = await this.binding.batch(statements);
+            const rowsWritten = (results ?? []).reduce((sum, result) => sum + Number(result?.meta?.rows_written ?? result?.meta?.changes ?? 0), 0);
+            logDatabaseWrite({ rowsWritten, statements: statements.length, collections: [...changedCollections], records: changedRecords });
+        }
+    }
+    async getLiveLocation(questId) {
+        const row = await this.binding.prepare("SELECT * FROM sidequest_live_locations WHERE quest_id = ?").bind(questId).first();
+        if (!row) return null;
+        return {
+            questId: row.quest_id, helperId: row.helper_id,
+            lat: Number(row.lat), lng: Number(row.lng),
+            accuracy: row.accuracy == null ? null : Number(row.accuracy),
+            heading: row.heading == null ? null : Number(row.heading),
+            speed: row.speed == null ? null : Number(row.speed),
+            updatedAt: Number(row.updated_at), version: Number(row.version ?? 0),
+        };
+    }
+    async storeLiveLocation(location, expectedVersion = null) {
+        const insert = this.binding.prepare(
+            "INSERT INTO sidequest_live_locations (quest_id, helper_id, lat, lng, accuracy, heading, speed, updated_at, version) " +
+            "SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM sidequest_quests q WHERE q.id = ? AND q.status = 'in_progress' AND q.location_sharing_enabled = 1 AND q.helper_id = ? AND json_extract(q.payload, '$.category') = 'Delivery') " +
+            "ON CONFLICT(quest_id) DO UPDATE SET helper_id = excluded.helper_id, lat = excluded.lat, lng = excluded.lng, accuracy = excluded.accuracy, heading = excluded.heading, speed = excluded.speed, updated_at = excluded.updated_at, version = sidequest_live_locations.version + 1 " +
+            "WHERE sidequest_live_locations.version = ? AND EXISTS (SELECT 1 FROM sidequest_quests q WHERE q.id = ? AND q.status = 'in_progress' AND q.location_sharing_enabled = 1 AND q.helper_id = ? AND json_extract(q.payload, '$.category') = 'Delivery')",
+        ).bind(location.questId, location.helperId, location.lat, location.lng, location.accuracy, location.heading, location.speed,
+            location.updatedAt, location.questId, location.helperId, expectedVersion ?? -1, location.questId, location.helperId);
+        const results = await this.binding.batch([insert]);
+        const result = results?.[0];
+        const rowsWritten = Number(result?.meta?.rows_written ?? result?.meta?.changes ?? 0);
+        logDatabaseWrite({ rowsWritten, statements: 1, collections: ["live_locations"], records: rowsWritten ? 1 : 0 });
+        return rowsWritten > 0;
+    }
+    async deleteLiveLocation(questId) {
+        const result = await this.binding.prepare("DELETE FROM sidequest_live_locations WHERE quest_id = ?").bind(questId).run();
+        const rowsWritten = Number(result?.meta?.rows_written ?? result?.meta?.changes ?? 0);
+        logDatabaseWrite({ rowsWritten, statements: 1, collections: ["live_locations"], records: rowsWritten });
+        return rowsWritten;
+    }
+    async cleanupLiveLocations(updatedBefore) {
+        const result = await this.binding.prepare("DELETE FROM sidequest_live_locations WHERE updated_at < ?").bind(updatedBefore).run();
+        const rowsWritten = Number(result?.meta?.rows_written ?? result?.meta?.changes ?? 0);
+        logDatabaseWrite({ rowsWritten, statements: 1, collections: ["live_locations"], records: rowsWritten });
+        return rowsWritten;
+    }
+    async migrateLegacyBatch(limit = 10) {
+        const legacyCount = await this.binding.prepare(
+            "SELECT COUNT(*) AS remaining FROM sidequest_migration_documents WHERE collection != 'images'",
+        ).first();
+        let remaining = Number(legacyCount?.remaining ?? 0);
+        if (!remaining) return 0;
+        const collections = ["users", "requests", "messages", "notifications", "feedback", "questReviews", "reviewReports", "disputes", "userReports", "adminAudit", "questModerationCases", "imageStorage", "recentUserSearches", "recommendationImpressions"];
+        let migrated = 0;
+        for (const collection of collections) {
+            if (migrated >= limit) break;
+            const records = await this.loadCollection(collection);
+            const legacy = [...records].filter(([, entry]) => entry.storage === "legacy").slice(0, limit - migrated);
+            if (!legacy.length) continue;
+            const session = new D1Session(this);
+            session.collections.set(collection, new Map(legacy));
+            await session.withTransaction(async () => {});
+            migrated += legacy.length;
+        }
+        return migrated;
     }
 }
 
@@ -567,6 +849,7 @@ class D1DocumentClient {
     async connect() { return this; }
     async close() {}
     startSession() { return new D1Session(this.database); }
+    async migrateLegacyBatch(limit) { return this.database.migrateLegacyBatch(limit); }
     async withSession(callback) {
         const session = this.startSession();
         try { return await callback(session); }

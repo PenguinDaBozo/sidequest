@@ -4,7 +4,7 @@ import Icon from "../components/Icon";
 import QuestCountdown from "../components/QuestCountdown";
 import { deliveryPreviewText } from "../components/DeliveryProgress";
 import useDismissible from "../hooks/useDismissible";
-import { CAMBRIDGE_CENTER, MAP_TILE_URL, MAP_TILE_OPTIONS } from "../data/requests";
+import { CAMBRIDGE_CENTER, attachThemeAwareMapTiles } from "../data/requests";
 import type { Request } from "../data/requests";
 import "./ExploreTasks.css";
 
@@ -65,7 +65,7 @@ export default function ExploreTasks({
       zoomControl: false,
     }).setView(CAMBRIDGE_CENTER, 16);
 
-    L.tileLayer(MAP_TILE_URL, MAP_TILE_OPTIONS).addTo(map);
+    const detachThemeTiles = attachThemeAwareMapTiles(map);
     const resizeObserver = new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true }));
     resizeObserver.observe(mapElement.current);
     map.on("click", () => {
@@ -79,6 +79,7 @@ export default function ExploreTasks({
 
     return () => {
       resizeObserver.disconnect();
+      detachThemeTiles();
       map.stop();
       map.remove();
       leafletMap.current = null;
@@ -118,11 +119,19 @@ export default function ExploreTasks({
       countLabel.className = "sidequest-marker__count" + (request.id === selectedRequestId ? " is-selected" : "");
       countLabel.textContent = "1";
 
+      const buildingLabel = document.createElement("span");
+      buildingLabel.className = "sidequest-marker__building";
+      const locationName = request.pickupLocation?.buildingName
+        || request.pickupLocation?.displayLabel
+        || request.pickup
+        || request.location;
+      buildingLabel.textContent = locationName.split(/[\n,]/, 1)[0].trim();
+
       const stem = document.createElement("span");
       stem.className = "sidequest-marker__stem";
 
       const markerContent = document.createElement("div");
-      markerContent.append(countLabel, stem);
+      markerContent.append(countLabel, stem, buildingLabel);
 
       const marker = L.marker([request.lat!, request.lng!], {
         bubblingMouseEvents: false,
@@ -213,7 +222,7 @@ export default function ExploreTasks({
       </div>
 
       {requestOpen && clusterRequests && (
-        <aside ref={requestPanelRef} role="dialog" aria-label="Requests in this area" className="absolute inset-y-0 right-0 z-40 flex w-full max-w-[400px] flex-col bg-transparent">
+        <aside ref={requestPanelRef} role="dialog" aria-label="Requests in this area" className="map-quest-previews absolute inset-y-0 right-0 z-40 flex w-full max-w-[400px] flex-col bg-transparent">
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
             <div className="flex flex-col gap-3">
               {clusterRequests.map(request => <button key={request.id} onClick={() => { setSelectedRequestId(request.id); setClusterRequests(null); if (typeof request.lat === "number" && typeof request.lng === "number") leafletMap.current?.setView([request.lat, request.lng], Math.max(leafletMap.current.getZoom(), 17), { animate: true }); }} className="w-full overflow-hidden rounded-xl border border-[#BED8D4] bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#2081C3] hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">
@@ -227,7 +236,7 @@ export default function ExploreTasks({
         </aside>
       )}
       {requestOpen && selectedRequest && !clusterRequests && (
-        <div className="fixed inset-x-0 bottom-0 top-16 z-40 flex items-center justify-center bg-[#102A3A]/35 p-3 sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) { setRequestOpen(false); setSelectedRequestId(""); } }}>
+        <div className="map-quest-detail-overlay fixed inset-x-0 bottom-0 top-16 z-40 flex items-center justify-center bg-[#102A3A]/35 p-3 sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) { setRequestOpen(false); setSelectedRequestId(""); } }}>
         <section
           ref={requestPanelRef}
           role="dialog"

@@ -30,13 +30,13 @@ function readDefaultDropoff() {
       const item = saved.find(value => value?.id === selectedId && typeof value.address === "string");
       if (item) {
         const address: GeocodedAddress | null = Number.isFinite(item.lat) && Number.isFinite(item.lng)
-          ? { address: item.address, lat: item.lat, lng: item.lng, provider: item.provider ?? "photon", providerPlaceId: item.providerPlaceId ?? "", buildingName: item.buildingName, roomNumber: item.roomNumber }
+          ? { address: item.address, lat: item.lat, lng: item.lng, provider: item.provider ?? "photon", providerPlaceId: item.providerPlaceId ?? "", buildingName: item.buildingName, buildingId: item.buildingId, roomNumber: item.roomNumber, locationType: item.locationType, displayLabel: item.displayLabel, streetAddress: item.streetAddress, additionalInstructions: item.instructions ?? item.additionalInstructions }
           : null;
-        return { text: item.address as string, address, roomNumber: typeof item.roomNumber === "string" ? item.roomNumber : "" };
+        return { text: item.address as string, address, roomNumber: typeof item.roomNumber === "string" ? item.roomNumber : "", instructions: typeof item.instructions === "string" ? item.instructions : typeof item.additionalInstructions === "string" ? item.additionalInstructions : "" };
       }
     }
   } catch { /* Legacy plain-text preference is resolved by the server below. */ }
-  return { text: fallback, address: null as GeocodedAddress | null, roomNumber: "" };
+  return { text: fallback, address: null as GeocodedAddress | null, roomNumber: "", instructions: "" };
 }
 
 function toGeocodedAddress(value: Record<string, unknown>): GeocodedAddress | null {
@@ -44,7 +44,7 @@ function toGeocodedAddress(value: Record<string, unknown>): GeocodedAddress | nu
   const lat = Number(value.lat);
   const lng = Number(value.lng);
   if (!address || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  return { address, lat, lng, provider: typeof value.provider === "string" ? value.provider : "photon", providerPlaceId: typeof value.providerPlaceId === "string" ? value.providerPlaceId : "", buildingName: typeof value.buildingName === "string" ? value.buildingName : undefined, roomNumber: typeof value.roomNumber === "string" ? value.roomNumber : undefined };
+  return { address, lat, lng, provider: typeof value.provider === "string" ? value.provider : "photon", providerPlaceId: typeof value.providerPlaceId === "string" ? value.providerPlaceId : "", buildingName: typeof value.buildingName === "string" ? value.buildingName : undefined, buildingId: typeof value.buildingId === "string" ? value.buildingId : undefined, roomNumber: typeof value.roomNumber === "string" ? value.roomNumber : undefined, locationType: value.locationType === "mit_building" || value.locationType === "campus_location" || value.locationType === "street_address" ? value.locationType : undefined, displayLabel: typeof value.displayLabel === "string" ? value.displayLabel : undefined, streetAddress: typeof value.streetAddress === "string" ? value.streetAddress : undefined, additionalInstructions: typeof value.additionalInstructions === "string" ? value.additionalInstructions : undefined };
 }
 
 export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
@@ -54,6 +54,8 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   const [dropoff, setDropoff] = useState<GeocodedAddress | null>(dropoffPrefill.address);
   const [pickupRoom, setPickupRoom] = useState("");
   const [dropoffRoom, setDropoffRoom] = useState(dropoffPrefill.roomNumber);
+  const [pickupInstructions, setPickupInstructions] = useState("");
+  const [dropoffInstructions, setDropoffInstructions] = useState(dropoffPrefill.instructions);
   const [deadlineDate, setDeadlineDate] = useState(() => localDateValue(new Date()));
   const [deadlineTime, setDeadlineTime] = useState("");
   const [currentTime, setCurrentTime] = useState(() => new Date());
@@ -68,6 +70,8 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoName, setPhotoName] = useState("");
   const photoInput = useRef<HTMLInputElement>(null);
+  const [category, setCategory] = useState("");
+  const [includeSecondLocation, setIncludeSecondLocation] = useState(false);
 
   useEffect(() => {
     const element = dialog.current;
@@ -111,7 +115,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
         }
         if (!response.ok) throw new Error(body?.msg ?? "Select the saved drop-off location from the suggestions to confirm it.");
         const address = body?.data && toGeocodedAddress(body.data);
-        if (address) { address.roomNumber = dropoffPrefill.roomNumber || undefined; setResolvedDropoffPrefill(address); setDropoff(address); }
+        if (address) { address.roomNumber = dropoffPrefill.roomNumber || undefined; address.additionalInstructions = dropoffPrefill.instructions || undefined; setResolvedDropoffPrefill(address); setDropoff(address); }
       })
       .catch(reason => { if (!controller.signal.aborted && !dropoffEdited.current) setError(reason instanceof Error ? reason.message : "Select a saved address suggestion to confirm its location."); });
     return () => controller.abort();
@@ -130,14 +134,21 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())
       || !inputSchemas.isoDateTime(start.toISOString()) || !inputSchemas.isoDateTime(end.toISOString())
       || !(end > start)) { setError("Choose a future deadline."); return; }
-    if (!pickup || !dropoff) { setError("Search for and select valid pickup and drop-off addresses."); return; }
-    const pickupLocation = { ...pickup, roomNumber: pickupRoom.trim() || undefined };
-    const dropoffLocation = { ...dropoff, roomNumber: dropoffRoom.trim() || undefined };
-    if (!inputSchemas.roomNumber(pickupRoom.trim()) || !inputSchemas.roomNumber(dropoffRoom.trim())) { setError("Enter a valid room number using letters, numbers, spaces, #, /, or hyphens."); return; }
-    if (!inputSchemas.coordinates(pickup.lat, pickup.lng) || !inputSchemas.coordinates(dropoff.lat, dropoff.lng)) { setError("Choose valid pickup and drop-off locations from the suggestions."); return; }
-    const pickupAddress = [pickup.address, pickupRoom.trim() ? `Room ${pickupRoom.trim()}` : ""].filter(Boolean).join(", ");
-    const dropoffAddress = [dropoff.address, dropoffRoom.trim() ? `Room ${dropoffRoom.trim()}` : ""].filter(Boolean).join(", ");
-    const policyError = addressPolicyError(pickupAddress) || addressPolicyError(dropoffAddress);
+    const selectedCategory = String(fields.get("category") ?? "");
+    const requiresTwoLocations = selectedCategory === "Delivery" || includeSecondLocation;
+    const pickupAddress = pickup?.address || String(fields.get("request-pickup") ?? "").trim();
+    const dropoffAddress = requiresTwoLocations ? dropoff?.address || String(fields.get("request-dropoff") ?? "").trim() : "";
+    if (!pickupAddress || (requiresTwoLocations && !dropoffAddress)) {
+      setError(requiresTwoLocations ? "Enter both pickup and drop-off addresses." : "Enter a quest location.");
+      return;
+    }
+    if (!inputSchemas.roomNumber(pickupRoom.trim()) || (requiresTwoLocations && !inputSchemas.roomNumber(dropoffRoom.trim()))) {
+      setError("Enter a valid room number using letters, numbers, spaces, #, /, or hyphens.");
+      return;
+    }
+    const pickupLocation = { ...(pickup ?? { typedAddress: pickupAddress }), roomNumber: pickupRoom.trim() || undefined, additionalInstructions: pickupInstructions.trim() || undefined };
+    const dropoffLocation = requiresTwoLocations ? { ...(dropoff ?? { typedAddress: dropoffAddress }), roomNumber: dropoffRoom.trim() || undefined, additionalInstructions: dropoffInstructions.trim() || undefined } : null;
+    const policyError = addressPolicyError(pickupAddress, pickupInstructions) || (dropoffLocation ? addressPolicyError(dropoffAddress, dropoffInstructions) : "");
     if (policyError) { setError(policyError); return; }
 
     setBusy(true); setError("");
@@ -146,10 +157,11 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
         body: JSON.stringify({
           description: String(fields.get("description")).trim(), pay,
-          category: String(fields.get("category")),
+          category: selectedCategory,
           paymentMethod: String(fields.get("paymentMethod")),
-          start: start.toISOString(), end: end.toISOString(), lat: pickup.lat, lng: pickup.lng,
-          pickup: pickupAddress, dropoff: dropoffAddress, pickupLocation, dropoffLocation, ...(photoImageId ? { imageId: photoImageId } : {}),
+          start: start.toISOString(), end: end.toISOString(),
+          ...(dropoffLocation ? { pickup: pickupAddress, dropoff: dropoffAddress, pickupLocation, dropoffLocation } : { location: pickupLocation }),
+          ...(photoImageId ? { imageId: photoImageId } : {}),
         }),
       });
       if (!response.ok) {
@@ -162,6 +174,10 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
       setDropoff(dropoffPrefill.address);
       setPickupRoom("");
       setDropoffRoom(dropoffPrefill.roomNumber);
+      setPickupInstructions("");
+      setDropoffInstructions(dropoffPrefill.instructions);
+      setCategory("");
+      setIncludeSecondLocation(false);
       setPhotoImageId("");
       setPhotoUrl("");
       setPhotoName("");
@@ -174,16 +190,16 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   return <dialog ref={dialog} aria-labelledby="post-request-title"
     onClick={event => { if (event.target === dialog.current && !busy) onClose(); }}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
-    className="post-request-dialog m-auto max-h-[calc(100dvh-4rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-2xl border border-[#BED8D4] bg-[#F7F9F9] p-5 text-[#102A3A] shadow-xl backdrop:bg-[#102A3A]/50 sm:p-7">
+    className="post-request-dialog m-auto max-h-[calc(100dvh-4rem)] w-[calc(100%-2rem)] max-w-lg overflow-x-hidden overflow-y-auto rounded-2xl border border-[#BED8D4] bg-[#F7F9F9] p-5 text-[#102A3A] shadow-xl backdrop:bg-[#102A3A]/50 sm:p-7">
     <div className="mb-5 flex items-center justify-between gap-4">
       <h2 id="post-request-title" className="text-2xl font-extrabold">Post a quest</h2>
       <button type="button" onClick={onClose} disabled={busy} aria-label="Close post request" className="rounded-md p-2 hover:bg-[#BED8D4]/40"><Icon name="x" size={20} /></button>
     </div>
     <form onSubmit={submit} onChange={() => { if (!busy) submissionKey.current = crypto.randomUUID(); }} className="grid gap-4" aria-busy={busy}>
       <label className="text-sm font-semibold">What do you need help with?<textarea name="description" className={`${inputClass} resize-none`} rows={2} maxLength={150} required /><span className="mt-1 block text-xs font-normal text-slate-500">Up to 150 characters</span></label>
-      <label className="text-sm font-semibold">Category<select name="category" className={inputClass} defaultValue="" required><option value="" disabled>Select a category</option><option>Delivery</option><option>Moving</option><option>Home Help</option><option>Tech</option><option>Academic</option></select></label>
+      <label className="text-sm font-semibold">Category<select name="category" className={inputClass} value={category} onChange={event => setCategory(event.target.value)} required><option value="" disabled>Select a category</option><option>Delivery</option><option>Moving</option><option>Home Help</option><option>Tech</option><option>Academic</option></select></label>
       <label className="text-sm font-semibold">Payment method<select name="paymentMethod" className={inputClass} defaultValue="Cash" required>{paymentMethods.map(method => <option key={method}>{method}</option>)}</select></label>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4">
+        <div className="mobile-photo-reward-row grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm font-semibold">Photo (optional)</span>
@@ -210,15 +226,20 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
           <label className="block text-xs font-medium text-slate-600">Time<select name="endTime" className={inputClass} value={deadlineTime} onChange={event => setDeadlineTime(event.target.value)} disabled={!deadlineDate || !availableTimeOptions.length} required><option value="" disabled>{!deadlineDate ? "Choose a date first" : availableTimeOptions.length ? "Select a time" : "No future times for this date"}</option>{availableTimeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
         </div>
       </fieldset>
-      <div className="grid gap-2">
-        <AddressLookup id="request-dropoff" label="Drop-off address" placeholder="Street address or MIT building (e.g. W20 or 7 and 10)" initialValue={dropoffPrefill.text} initialAddress={resolvedDropoffPrefill ?? dropoffPrefill.address} initialSuggestions={legacyDropoffSuggestions} onSelect={address => { if (!address) dropoffEdited.current = true; else { dropoffEdited.current = true; setError(""); } setDropoff(address); }} />
+      {category !== "Delivery" && category && <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={includeSecondLocation} onChange={event => setIncludeSecondLocation(event.target.checked)} />Add a second location (optional)</label>}
+      {(category === "Delivery" || includeSecondLocation) && <div className="grid gap-2">
+        <AddressLookup id="request-dropoff" label={category === "Delivery" ? "Drop-off address" : "Second location"} placeholder="Street address or MIT building (e.g. W20 or 7 and 10)" initialValue={dropoffPrefill.text} initialAddress={resolvedDropoffPrefill ?? dropoffPrefill.address} initialSuggestions={legacyDropoffSuggestions} onSelect={address => { if (!address) dropoffEdited.current = true; else { dropoffEdited.current = true; setError(""); } setDropoff(address); setDropoffRoom(address?.roomNumber ?? ""); setDropoffInstructions(address?.additionalInstructions ?? ""); }} />
         <label htmlFor="request-dropoff-room" className="text-xs font-medium text-slate-600">Room number (optional)<input id="request-dropoff-room" value={dropoffRoom} onChange={event => setDropoffRoom(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5 text-sm" maxLength={30} placeholder="e.g. 407" /></label>
-      </div>
+        <p className="-mt-1 text-xs text-slate-500">Room numbers are user-provided and not verified; the map pin marks the building only.</p>
+        <label className="text-xs font-medium text-slate-600">Drop-off instructions (optional)<textarea value={dropoffInstructions} onChange={event => setDropoffInstructions(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5 text-sm" rows={2} maxLength={300} placeholder="Entrance or delivery details" /></label>
+      </div>}
       <div className="grid gap-2">
-        <AddressLookup id="request-pickup" label="Pickup address" placeholder="Street address or MIT building (e.g. W20 or 7 and 10)" onSelect={setPickup} />
+        <AddressLookup id="request-pickup" label={category === "Delivery" ? "Pickup address" : "Quest location"} placeholder="Street address or MIT building (e.g. W20 or 7 and 10)" onSelect={address => { setPickup(address); setPickupRoom(address?.roomNumber ?? ""); setPickupInstructions(address?.additionalInstructions ?? ""); }} />
         <label htmlFor="request-pickup-room" className="text-xs font-medium text-slate-600">Room number (optional)<input id="request-pickup-room" value={pickupRoom} onChange={event => setPickupRoom(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5 text-sm" maxLength={30} placeholder="e.g. 407" /></label>
+        <p className="-mt-1 text-xs text-slate-500">Room numbers are user-provided and not verified; the map pin marks the building only.</p>
+        <label className="text-xs font-medium text-slate-600">{category === "Delivery" ? "Pickup instructions" : "Location instructions"} (optional)<textarea value={pickupInstructions} onChange={event => setPickupInstructions(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5 text-sm" rows={2} maxLength={300} placeholder="Entrance or location details" /></label>
       </div>
-      <p className="-mt-2 text-xs text-slate-500">Choose a publicly accessible address. Residence hall meetups should be at the lobby or front desk.</p>
+      <p className="-mt-2 text-xs text-slate-500">Select a suggestion or type a full street address with city and state. Choose a publicly accessible address. Residence hall meetups should be at the lobby or front desk.</p>
       {error && <p role="alert" className="text-sm font-semibold text-red-700">{error}</p>}
       <p className="text-xs leading-5 text-slate-500">SideQuest records quest agreements and payment confirmations but does not process, guarantee, or insure external payments.</p>
       <button type="submit" disabled={busy || photoUploading} className="rounded-lg bg-[#08679e] p-3 text-sm font-bold text-white disabled:opacity-60">{photoUploading ? "Uploading image…" : busy ? "Posting…" : "Post quest"}</button>

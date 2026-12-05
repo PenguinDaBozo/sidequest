@@ -1,5 +1,6 @@
 import { apiFetch } from "./api";
 import { AUTH_LOGOUT_SIGNAL } from "./authSession";
+import { CURRENT_TERMS_VERSION } from "./data/legal";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -7,6 +8,8 @@ type AuthContextType = {
   isLoggedIn: boolean;
   checkingSession: boolean;
   authIssue: string;
+  termsAcceptanceRequired: boolean;
+  setTermsAcceptanceRequired: (value: boolean) => void;
   setIsLoggedIn: (value: boolean) => void;
   userName: string;
   setUserName: (value: string) => void;
@@ -21,6 +24,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const [checkingSession, setCheckingSession] = useState(true);
   const [authIssue, setAuthIssue] = useState("");
+  const [termsAcceptanceRequired, setTermsAcceptanceRequired] = useState(false);
   const [userName, setUserName] = useState("");
   const [userKerb, setUserKerb] = useState("");
   const authGeneration = useRef(0);
@@ -31,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       && (!params.has("page") || params.get("page") === "help" || params.get("page") === "faq");
     if (isPublicRoot) {
       setIsLoggedIn(false);
+      setTermsAcceptanceRequired(false);
       setCheckingSession(false);
       return;
     }
@@ -46,14 +51,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const data = await response.json().catch(() => null);
         if (!controller.signal.aborted && generationAtStart === authGeneration.current) {
           const validStatus = typeof data?.isLoggedIn === "boolean";
+          const authenticated = validStatus && response.ok && data.isLoggedIn;
+          const acceptanceRequired = authenticated && data.termsAcceptedVersion !== CURRENT_TERMS_VERSION;
           setAuthIssue(validStatus && response.ok ? "" : typeof data?.msg === "string" ? data.msg : "SideQuest couldn't verify your MIT sign-in. Try again.");
-          setIsLoggedIn(validStatus && data.isLoggedIn);
+          setTermsAcceptanceRequired(acceptanceRequired);
+          setIsLoggedIn(authenticated && !acceptanceRequired);
           setUserName(data?.name ?? "");
           setUserKerb(data?.kerb ?? "");
         }
       } catch {
         if (!controller.signal.aborted && generationAtStart === authGeneration.current) {
           setIsLoggedIn(false);
+          setTermsAcceptanceRequired(false);
           setAuthIssue("SideQuest couldn't reach the sign-in service. Check your connection and try again.");
         }
       } finally {
@@ -70,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event.key !== AUTH_LOGOUT_SIGNAL || !event.newValue) return;
       authGeneration.current += 1;
       setIsLoggedIn(false);
+      setTermsAcceptanceRequired(false);
       setCheckingSession(false);
       setAuthIssue("");
       setUserName("");
@@ -80,7 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ isLoggedIn, checkingSession, authIssue, setIsLoggedIn, userName, setUserName, userKerb, setUserKerb }}>
+    <AuthContext.Provider value={{ isLoggedIn, checkingSession, authIssue, termsAcceptanceRequired, setTermsAcceptanceRequired, setIsLoggedIn, userName, setUserName, userKerb, setUserKerb }}>
       {children}
     </AuthContext.Provider>
   );

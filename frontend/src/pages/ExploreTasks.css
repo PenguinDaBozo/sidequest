@@ -5,12 +5,13 @@
 
 .explore-map { position: absolute; inset: 0; isolation: isolate; background: #dde9e9; }
 
-.sidequest-marker { text-align: center; }
+.sidequest-marker { width: 220px; height: 48px; text-align: left; }
 .sidequest-marker__count {
-  position: relative;
+  position: absolute;
+  left: 19px;
+  top: 7px;
   z-index: 1;
   display: inline-block;
-  margin-top: 7px;
   border: 2px solid white;
   border-radius: 999px;
   padding: 3px 8px;
@@ -20,6 +21,25 @@
   font-weight: 750;
   white-space: nowrap;
   box-shadow: 0 2px 6px #102a3a55;
+}
+.sidequest-marker__building {
+  position: absolute;
+  top: 10px;
+  left: 58px;
+  display: block;
+  max-width: 152px;
+  overflow: hidden;
+  border: 1px solid #08679e;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: #fff;
+  color: #102a3a;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px #102a3a33;
 }
 .sidequest-marker--accepted .sidequest-marker__count,
 .sidequest-marker--accepted .sidequest-marker__count.is-selected {
@@ -47,10 +67,12 @@
 }
 
 .sidequest-marker__stem {
+  position: absolute;
+  top: 34px;
+  left: 29px;
   display: block;
   width: 12px;
   height: 12px;
-  margin: -4px auto 0;
   transform: rotate(45deg);
   border-right: 2px solid white;
   border-bottom: 2px solid white;
@@ -81,3 +103,24 @@
   background: #78d5d7;
 }
 .quest-preview-art svg { width: min(100%, 320px); height: 100%; }
+
+@media (max-width: 640px) {
+  .map-quest-previews {
+    inset: auto 0 1rem;
+    max-width: none;
+    max-height: min(40%, 15rem);
+  }
+
+  .map-quest-previews > div { padding-block: .25rem; }
+  .map-quest-previews :is(.quest-preview-art, img) { display: none; }
+  .map-quest-previews button { padding: .75rem; }
+  .map-quest-previews button > p:last-child { display: none; }
+
+  .map-quest-detail-overlay {
+    position: absolute;
+    inset: 0;
+    align-items: flex-end;
+  }
+
+  .map-quest-detail-overlay > section { max-height: min(65%, 24rem); }
+}

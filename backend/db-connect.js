@@ -1,15 +1,17 @@
 const { ObjectId } = require("bson");
-const { D1DocumentClient } = require("./d1-document-store.js");
+const { D1DocumentClient, documentKey } = require("./d1-document-store.js");
 const { canTransition, normalizeQuestStatus, canAccept, cancellationStatus, expirationGraceDeadline, shouldArchiveExpiredQuest } = require("./quest-lifecycle.js");
 const { schemas } = require("./validation.js");
 const { STAGES, BACK, LABELS, UNDO_MS, isDelivery, deliveryStage, hasPickup, pickupRadius, distanceMeters, deliveryPreview } = require("./delivery-policy.js");
 const { REVIEW_WINDOW_MS, REVIEW_TAGS, reviewStarValue, isPublishedReview, normalizeTags, reviewWindowEnd } = require("./review-policy.js");
 const { moderationMessage } = require("./moderation-policy.js");
-const { INTERESTS, CAMPUS_REGIONS, normalizeSearchQuery, escapeRegex, prioritizeExactUsername, isEligibleForDiscovery, namePrefixes, scoreRecommendation } = require("./user-discovery.js");
+const { INTERESTS, CAMPUS_REGIONS, QUEST_CATEGORIES, normalizeSearchQuery, escapeRegex, prioritizeExactUsername, isEligibleForDiscovery, namePrefixes, scoreRecommendation } = require("./user-discovery.js");
 const MAX_USER_IMAGE_STORAGE_BYTES = configuredByteLimit(process.env.MAX_USER_IMAGE_STORAGE_BYTES, 100 * 1024 * 1024, 5 * 1024 * 1024, 2 * 1024 * 1024 * 1024);
 const MAX_GLOBAL_IMAGE_STORAGE_BYTES = configuredByteLimit(process.env.MAX_GLOBAL_IMAGE_STORAGE_BYTES, 5 * 1024 * 1024 * 1024, 50 * 1024 * 1024, 100 * 1024 * 1024 * 1024);
 const ACTIVE_TRANSACTION_STATES = ["in_progress", "pending_review", "awaiting_payment", "payment_sent"];
 const MAX_ACTIVE_ACCEPTED_QUESTS = 3;
+const LOCATION_MOVEMENT_THRESHOLD_METERS = 30;
+const LOCATION_WRITE_HEARTBEAT_MS = 75_000;
 const ACTIVE_ACCEPTED_QUEST_STATES = [...ACTIVE_TRANSACTION_STATES, "disputed", 1, 2];
 const PAYMENT_METHODS = ["Cash", "PayPal", "Venmo", "Cash App", "Zelle", "Other"];
 const DISPUTE_REASONS = ["Requester failed to pay", "Completer failed to complete the quest", "Quest requirements were misrepresented", "Payment amount was incorrect", "Harassment or inappropriate behavior", "Other"];
@@ -86,9 +88,11 @@ function publicQuest(request, viewer, viewerIsParty) {
     const sharedLocationVisible = viewerIsRequester && status === "in_progress" && request.locationSharingEnabled === true;
     result.locationSharingEnabled = viewerIsParty && status === "in_progress" && request.locationSharingEnabled === true;
     const sharedLocationAge = result.helperLocation ? Date.now() - new Date(result.helperLocation.updatedAt).getTime() : Infinity;
+    delete result.helperLocationFresh;
     if (!sharedLocationVisible || !result.helperLocation || !Number.isFinite(Number(result.helperLocation.lat)) || !Number.isFinite(Number(result.helperLocation.lng))
         || Number(result.helperLocation.lat) < -90 || Number(result.helperLocation.lat) > 90 || Number(result.helperLocation.lng) < -180 || Number(result.helperLocation.lng) > 180
-        || !Number.isFinite(sharedLocationAge) || sharedLocationAge < 0 || sharedLocationAge >= 2 * 60 * 1000) delete result.helperLocation;
+        || !Number.isFinite(sharedLocationAge) || sharedLocationAge < 0 || sharedLocationAge >= 10 * 60 * 1000) delete result.helperLocation;
+    else result.helperLocationFresh = sharedLocationAge < 2 * 60 * 1000;
     delete result.idempotencyKey;
     delete result.payloadFingerprint;
     delete result.reviewSubmissionVersion;
@@ -561,7 +565,7 @@ class DBController {
     }
 
     async reconcileQuestLifecycle(now = new Date()) {
-        await this.requests.updateMany({ "helperLocation.updatedAt": { $lt: new Date(now.getTime() - 2 * 60 * 1000) } }, { $unset: { helperLocation: "" } });
+        await this.client.database.cleanupLiveLocations(now.getTime() - 10 * 60 * 1000);
         const candidates = await this.requests.find({ status: { $in: ["open", 0, null] }, helper: null, deletedAt: null }, {
             projection: { _id: 1, requester: 1, requesterId: 1, status: 1, end: 1, expiresAt: 1, createdAt: 1 },
         }).toArray();
@@ -670,7 +674,7 @@ class DBController {
                 correction = { ...correction, state: approved ? "approved" : "declined", resolvedAt: now };
                 if (approved) target = stage === "delivered" ? "heading_to_dropoff" : "arrived_at_pickup";
                 notification = ["Delivery correction reviewed", approved ? "The requester approved the correction." : "The requester declined the correction. Open the quest to report a problem if needed."];
-            } else return { error: 409 };
+            } else return { error: 409, message: "This action is not available at the current delivery stage. The latest status has been loaded." };
 
             if (target !== stage) {
                 if (STAGES.indexOf(target) < STAGES.indexOf(stage)) {
@@ -710,27 +714,60 @@ class DBController {
             const stillAParty = current && (matchesIdentity(current, actor, "requesterId", "requester") || matchesIdentity(current, actor, "helperId", "helper"));
             return {
                 ...result,
-                message: stillAParty
+                message: result.message ?? (stillAParty
                     ? "Quest progress changed while you were viewing it. The latest status has been loaded."
-                    : "Quest assignment changed. Reload the quest to check whether it is still available to you.",
+                    : "Quest assignment changed. Reload the quest to check whether it is still available to you."),
                 quest: stillAParty ? publicQuest(current, actor, true) : null,
             };
         }
         return result;
     }
 
-    async updateQuestHelperLocation(id, helper, lat, lng) {
-        const now = new Date();
-        return this.requests.findOneAndUpdate({ $and: [
+    async stopQuestLocationSharingForHelper(helper) {
+        return this.requests.updateMany({ $and: [
+            { status: "in_progress", locationSharingEnabled: true, deletedAt: null },
+            identityClause(helper, "helperId", "helper"),
+        ] }, { $set: { locationSharingEnabled: false }, $unset: { helperLocation: "" } });
+    }
+
+    async updateQuestHelperLocation(id, helper, { lat, lng, accuracy = null, heading = null, speed = null }) {
+        const quest = await this.requests.findOne({ $and: [
             { _id: new ObjectId(id), status: "in_progress", locationSharingEnabled: true, deletedAt: null },
             identityClause(helper, "helperId", "helper"),
-        ] }, { $set: { helperLocation: { lat, lng, updatedAt: now } } }, { returnDocument: "after" });
+        ] });
+        if (!quest || !isDelivery(quest)) return null;
+
+        const questId = documentKey(quest._id);
+        const previous = await this.client.database.getLiveLocation(questId);
+        const priorLocation = previous ?? quest.helperLocation ?? null;
+        const nowMs = Date.now();
+        if (priorLocation) {
+            const age = nowMs - Number(previous?.updatedAt ?? new Date(priorLocation.updatedAt ?? 0).getTime());
+            const movement = distanceMeters({ lat: Number(priorLocation.lat), lng: Number(priorLocation.lng) }, { lat, lng });
+            if (Number.isFinite(movement) && movement < LOCATION_MOVEMENT_THRESHOLD_METERS && age >= 0 && age < LOCATION_WRITE_HEARTBEAT_MS) {
+                return { ...quest, helperLocation: { ...priorLocation, updatedAt: new Date(previous?.updatedAt ?? priorLocation.updatedAt) } };
+            }
+        }
+
+        const location = { questId, helperId: String(quest.helperId ?? actorIdentity(helper).userId), lat, lng, accuracy, heading, speed, updatedAt: nowMs };
+        const saved = await this.client.database.storeLiveLocation(location, previous?.version ?? null);
+        const current = saved ? location : await this.client.database.getLiveLocation(questId);
+        if (!current) return null;
+        return { ...quest, helperLocation: {
+            lat: Number(current.lat), lng: Number(current.lng), accuracy: current.accuracy ?? null,
+            heading: current.heading ?? null, speed: current.speed ?? null, updatedAt: new Date(current.updatedAt),
+        } };
     }
 
     async updateQuestLocationSharing(id, helper, enabled) {
         if (typeof enabled !== "boolean") return null;
+        const quest = await this.requests.findOne({ $and: [
+            { _id: new ObjectId(id), status: "in_progress", deletedAt: null },
+            identityClause(helper, "helperId", "helper"),
+        ] });
+        if (!quest || !isDelivery(quest)) return null;
         const update = enabled
-            ? { $set: { locationSharingEnabled: true } }
+            ? { $set: { locationSharingEnabled: true, locationSharingStartedAt: new Date() } }
             : { $set: { locationSharingEnabled: false }, $unset: { helperLocation: "" } };
         return this.requests.findOneAndUpdate({ $and: [
             { _id: new ObjectId(id), status: "in_progress", deletedAt: null },
@@ -1232,6 +1269,17 @@ class DBController {
         return update.matchedCount === 1;
     }
 
+    async acceptTerms(actor, version) {
+        const identity = actorIdentity(actor);
+        const selector = schemas.objectId(identity.userId) ? { _id: new ObjectId(identity.userId) } : { kerb: identity.kerb };
+        const update = await this.users.updateOne({ ...selector, termsAcceptedVersion: { $ne: version } }, {
+            $set: { termsAcceptedVersion: version, termsAcceptedAt: new Date() },
+        });
+        if (update.matchedCount === 1) return true;
+        const user = await this.users.findOne(selector, { projection: { termsAcceptedVersion: 1 } });
+        return user?.termsAcceptedVersion === version;
+    }
+
     async updateUserProfile(actor, { name, bio, profileImageId }) {
         const identity = actorIdentity(actor);
         if (!schemas.objectId(identity.userId) || typeof name !== "string" || !name.trim() || name.length > 80
@@ -1308,10 +1356,12 @@ class DBController {
 
     async getQuestDirectionsContext(id, viewer, privateOrigin = null, version) {
         const quest = await this.requests.findOne({ _id: new ObjectId(id), deletedAt: null });
+        if (!quest) return null;
+        const status = normalizeQuestStatus(quest.status);
         const helper = matchesIdentity(quest, viewer, "helperId", "helper");
-        if (!quest || normalizeQuestStatus(quest.status) !== "in_progress" || (!helper && !matchesIdentity(quest, viewer, "requesterId", "requester"))) return null;
+        if (status !== "in_progress" || (!helper && !matchesIdentity(quest, viewer, "requesterId", "requester"))) return null;
         if (isDelivery(quest) && version !== undefined && String(quest.deliveryVersion ?? 0) !== version) return null;
-        if (privateOrigin && (!helper || !isDelivery(quest))) return null;
+        if (privateOrigin && !helper) return null;
         if (!privateOrigin && quest.locationSharingEnabled !== true) return null;
         const location = privateOrigin ?? quest.helperLocation;
         const age = privateOrigin ? 0 : location?.updatedAt ? Date.now() - new Date(location.updatedAt).getTime() : Infinity;
@@ -1319,7 +1369,15 @@ class DBController {
             || !Number.isFinite(Number(location.lng)) || Number(location.lng) < -180 || Number(location.lng) > 180
             || !Number.isFinite(age) || age < 0 || age >= 120_000) return null;
         const headingToDropoff = isDelivery(quest) ? hasPickup(deliveryStage(quest)) : (quest.questStage ?? 0) >= 2;
-        const destinationRecord = headingToDropoff ? quest.dropoffLocation : quest.pickupLocation;
+        const structuredPickup = quest.pickupLocation;
+        const legacyPickup = Number.isFinite(quest.lat) && Number.isFinite(quest.lng)
+            ? { lat: quest.lat, lng: quest.lng }
+            : null;
+        const pickupRecord = structuredPickup
+            && Number.isFinite(Number(structuredPickup.lat)) && Number.isFinite(Number(structuredPickup.lng))
+            ? structuredPickup
+            : legacyPickup;
+        const destinationRecord = headingToDropoff ? quest.dropoffLocation : pickupRecord;
         if (!destinationRecord || !Number.isFinite(Number(destinationRecord.lat)) || Number(destinationRecord.lat) < -90 || Number(destinationRecord.lat) > 90
             || !Number.isFinite(Number(destinationRecord.lng)) || Number(destinationRecord.lng) < -180 || Number(destinationRecord.lng) > 180) return null;
         return { origin: [Number(location.lat), Number(location.lng)], destination: [Number(destinationRecord.lat), Number(destinationRecord.lng)] };
@@ -1604,18 +1662,43 @@ class DBController {
         return true;
     }
 
-    async updateDiscoveryPreferences(actor, { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled }) {
+    async updateDiscoveryPreferences(actor, preferences) {
         const identity = actorIdentity(actor);
-        if (!schemas.objectId(identity.userId) || !Array.isArray(interests) || interests.length > 10 || interests.some(item => !INTERESTS.includes(item)) || !(campusRegion === null || CAMPUS_REGIONS.includes(campusRegion)) || typeof personalizedRecommendationsEnabled !== "boolean" || typeof publicDiscoveryEnabled !== "boolean") return false;
-        const result = await this.users.updateOne({ _id: new ObjectId(identity.userId) }, { $set: { interests: [...new Set(interests)], campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled, discoveryUpdatedAt: new Date() } });
+        const { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled } = preferences;
+        const { preferredQuestCategories, preferredQuestDistanceKm, preferredMinimumRewardCents, preferredQuestCampusArea, questRecommendationsEnabled } = preferences;
+        if (!schemas.objectId(identity.userId) || !Array.isArray(interests) || interests.length > 10 || interests.some(item => !INTERESTS.includes(item))
+            || !(campusRegion === null || CAMPUS_REGIONS.includes(campusRegion))
+            || typeof personalizedRecommendationsEnabled !== "boolean" || typeof publicDiscoveryEnabled !== "boolean"
+            || (preferredQuestCategories !== undefined && (!Array.isArray(preferredQuestCategories) || preferredQuestCategories.length > QUEST_CATEGORIES.length || preferredQuestCategories.some(item => !QUEST_CATEGORIES.includes(item))))
+            || (preferredQuestDistanceKm !== undefined && !(preferredQuestDistanceKm === null || [0.5, 1, 2, 5, 10, 25].includes(preferredQuestDistanceKm)))
+            || (preferredMinimumRewardCents !== undefined && (!Number.isSafeInteger(preferredMinimumRewardCents) || preferredMinimumRewardCents < 0 || preferredMinimumRewardCents > 100_000))
+            || (preferredQuestCampusArea !== undefined && !(preferredQuestCampusArea === null || CAMPUS_REGIONS.includes(preferredQuestCampusArea)))
+            || (questRecommendationsEnabled !== undefined && typeof questRecommendationsEnabled !== "boolean")) return false;
+        const set = { interests: [...new Set(interests)], campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled, discoveryUpdatedAt: new Date() };
+        if (preferredQuestCategories !== undefined) set.preferredQuestCategories = [...new Set(preferredQuestCategories)];
+        if (preferredQuestDistanceKm !== undefined) set.preferredQuestDistanceKm = preferredQuestDistanceKm;
+        if (preferredMinimumRewardCents !== undefined) set.preferredMinimumRewardCents = preferredMinimumRewardCents;
+        if (preferredQuestCampusArea !== undefined) set.preferredQuestCampusArea = preferredQuestCampusArea;
+        if (questRecommendationsEnabled !== undefined) set.questRecommendationsEnabled = questRecommendationsEnabled;
+        const result = await this.users.updateOne({ _id: new ObjectId(identity.userId) }, { $set: set });
         return result.matchedCount === 1;
     }
 
     async getDiscoveryPreferences(actor) {
         const identity = actorIdentity(actor);
         if (!schemas.objectId(identity.userId)) return null;
-        const user = await this.users.findOne({ _id: new ObjectId(identity.userId) }, { projection: { interests: 1, campusRegion: 1, personalizedRecommendationsEnabled: 1, publicDiscoveryEnabled: 1 } });
-        return user ? { interests: user.interests ?? [], campusRegion: user.campusRegion ?? null, personalizedRecommendationsEnabled: user.personalizedRecommendationsEnabled !== false, publicDiscoveryEnabled: user.publicDiscoveryEnabled !== false } : null;
+        const user = await this.users.findOne({ _id: new ObjectId(identity.userId) }, { projection: { interests: 1, campusRegion: 1, personalizedRecommendationsEnabled: 1, publicDiscoveryEnabled: 1, preferredQuestCategories: 1, preferredQuestDistanceKm: 1, preferredMinimumRewardCents: 1, preferredQuestCampusArea: 1, questRecommendationsEnabled: 1 } });
+        return user ? {
+            interests: user.interests ?? [],
+            campusRegion: user.campusRegion ?? null,
+            personalizedRecommendationsEnabled: user.personalizedRecommendationsEnabled !== false,
+            publicDiscoveryEnabled: user.publicDiscoveryEnabled !== false,
+            preferredQuestCategories: Array.isArray(user.preferredQuestCategories) ? user.preferredQuestCategories : [],
+            preferredQuestDistanceKm: user.preferredQuestDistanceKm ?? null,
+            preferredMinimumRewardCents: Number.isSafeInteger(user.preferredMinimumRewardCents) ? user.preferredMinimumRewardCents : 0,
+            preferredQuestCampusArea: user.preferredQuestCampusArea ?? null,
+            questRecommendationsEnabled: user.questRecommendationsEnabled !== false,
+        } : null;
     }
 
     static get REVIEW_TAGS() { return REVIEW_TAGS; }

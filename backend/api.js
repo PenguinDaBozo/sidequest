@@ -12,15 +12,19 @@ import moderationPolicy from "./moderation-policy.js";
 import { resolveModerationMode } from "./moderation-mode.js";
 import discovery from "./user-discovery.js";
 import deliveryPolicy from "./delivery-policy.js";
+import routingProviderPolicy from "./routing-provider-policy.js";
+import writeLogging from "./db-write-context.js";
 
 let env = {};
 let moderationMode;
 let production = false;
 let db;
+const CURRENT_TERMS_VERSION = "sidequest-terms-2026-12-v1";
 
 const app = express();
 const { requireAuthentication, isQuestParticipant, toAuthenticatedUser } = auth;
 const { schemas, parseReward } = inputValidation;
+const { acquireRouteSlot } = routingProviderPolicy;
 
 app.disable("x-powered-by");
 app.get("/health/live", (_req, res) => res.status(200).json({ status: "ok" }));
@@ -42,6 +46,12 @@ app.use((_req, res, next) => {
     next();
 });
 
+app.use((req, _res, next) => {
+    if (!req.path.startsWith("/api/")) return next();
+    const endpoint = req.path.replace(/\/[a-f\d]{24}(?=\/|$)/gi, "/:id");
+    return writeLogging.runWithDatabaseWriteContext({ endpoint, method: req.method }, next);
+});
+
 app.use(express.json({ limit: "256kb" }));
 const writeRateLimits = new Map();
 function queueNotification(label, recipient, notification, dedupeKey) {
@@ -60,7 +70,8 @@ function rateLimited(req, res, bucket, maxHits, windowMs = 60000) {
     writeRateLimits.set(key, current);
     if (writeRateLimits.size > 5000) for (const [entry, value] of writeRateLimits) if (value.expires <= now) writeRateLimits.delete(entry);
     if (current.count <= maxHits) return false;
-    res.status(429).json({ msg: "Too many requests. Please wait and try again." });
+    res.set("Retry-After", String(Math.max(1, Math.ceil((current.expires - now) / 1000))))
+        .status(429).json({ msg: "Too many requests. Please wait and try again." });
     return true;
 }
 
@@ -86,6 +97,7 @@ app.use("/api", (req, res, next) => {
     next();
 });
 const activityWriteTimes = new Map();
+const ACTIVITY_WRITE_INTERVAL_MS = 30 * 60 * 1000;
 app.use("/api", async (req, res, next) => {
     req.isAuthenticated = () => false;
     req.auth = null;
@@ -157,7 +169,7 @@ app.use("/api", async (req, res, next) => {
 app.use("/api", (req, _res, next) => {
     const userId = req.auth?.userId;
     const now = Date.now();
-    if (userId && now - (activityWriteTimes.get(userId) ?? 0) > 10 * 60 * 1000) {
+    if (userId && now - (activityWriteTimes.get(userId) ?? 0) > ACTIVITY_WRITE_INTERVAL_MS) {
         activityWriteTimes.set(userId, now);
         if (activityWriteTimes.size > 10000) for (const [id, timestamp] of activityWriteTimes) if (now - timestamp > 24 * 60 * 60 * 1000) activityWriteTimes.delete(id);
         void db.users.updateOne({ _id: new ObjectId(userId) }, { $set: { lastActiveAt: new Date(now) } }).catch(error => console.error("Could not update user activity:", error.name));
@@ -165,6 +177,13 @@ app.use("/api", (req, _res, next) => {
     next();
 });
 app.use("/api", (req, res, next) => {
+    const isTermsExempt = (req.method === "GET" && req.path === "/auth-status")
+        || (req.method === "GET" && req.path === "/auth-redirect")
+        || (req.method === "POST" && req.path === "/terms/accept")
+        || (req.method === "DELETE" && req.path === "/logout");
+    if (req.isAuthenticated() && req.user?.termsAcceptedVersion !== CURRENT_TERMS_VERSION && !isTermsExempt) {
+        return res.status(428).json({ code: "TERMS_ACCEPTANCE_REQUIRED", msg: "Review and accept the current SideQuest Terms to continue." });
+    }
     const publicRoute = (req.method === "GET" && ["/auth-status", "/admin/status"].includes(req.path))
         || (req.method === "POST" && req.path === "/internal/background-jobs")
         || (req.method === "DELETE" && req.path === "/logout");
@@ -255,8 +274,19 @@ function initializeApi(runtimeEnv = {}) {
             isLoggedIn: req.isAuthenticated(),
             name: req.user?.name ?? "",
             kerb: req.user?.kerb ?? "",
+            termsAcceptedVersion: req.user?.termsAcceptedVersion ?? null,
             identityVerificationStatus: req.auth?.identityVerificationStatus ?? "unverified",
         });
+    });
+
+    app.post("/api/terms/accept", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "Sign in before accepting SideQuest’s Terms." });
+        if (rateLimited(req, res, "terms-acceptance", 6)) return;
+        if (req.body?.accepted !== true || req.body?.version !== CURRENT_TERMS_VERSION) return res.status(400).json({ msg: "Review and accept the current Terms before continuing." });
+        try {
+            if (!await db.acceptTerms(req.auth, CURRENT_TERMS_VERSION)) return res.status(404).json({ msg: "Your SideQuest account could not be found." });
+            return res.json({ result: "success", version: CURRENT_TERMS_VERSION });
+        } catch (error) { return next(error); }
     });
 
     app.get("/api/auth-redirect", (req, res) => {
@@ -348,12 +378,21 @@ function initializeApi(runtimeEnv = {}) {
         if (imageId && (!schemas.objectId(imageId) || !await db.getOwnedImage(imageId, req.auth, "quest"))) return res.status(400).json({ msg: "Upload a valid quest image before posting." });
 
         let suspended, pickupResult, dropoffResult;
+        const singleLocationQuest = category !== "Delivery" && body.location != null;
         try {
-            [suspended, pickupResult, dropoffResult] = await Promise.all([
-                db.userIsSuspended(req.auth),
-                locationService.resolveLocation(body.pickupLocation ?? body.pickup),
-                locationService.resolveLocation(body.dropoffLocation ?? body.dropoff),
-            ]);
+            if (singleLocationQuest) {
+                [suspended, pickupResult] = await Promise.all([
+                    db.userIsSuspended(req.auth),
+                    locationService.resolveLocation(body.location),
+                ]);
+                dropoffResult = pickupResult;
+            } else {
+                [suspended, pickupResult, dropoffResult] = await Promise.all([
+                    db.userIsSuspended(req.auth),
+                    locationService.resolveLocation(body.pickupLocation ?? body.pickup),
+                    locationService.resolveLocation(body.dropoffLocation ?? body.dropoff),
+                ]);
+            }
         } catch (error) {
             if (error?.name === "TimeoutError" || error?.name === "AbortError") return res.status(502).json({ msg: "The location service timed out. Please try again." });
             if (error instanceof TypeError) return res.status(502).json({ msg: "The location service is unavailable. Please try again." });
@@ -361,14 +400,14 @@ function initializeApi(runtimeEnv = {}) {
         }
         if (suspended) return res.status(403).json({ result: "fail", msg: "Your account is suspended and cannot post quests." });
         if (pickupResult.needsConfirmation || dropoffResult.needsConfirmation) {
-            return res.status(409).json({ needsConfirmation: true, msg: "Confirm the pickup and drop-off locations from the suggestions.", pickupSuggestions: pickupResult.suggestions ?? [], dropoffSuggestions: dropoffResult.suggestions ?? [] });
+            return res.status(409).json({ needsConfirmation: true, msg: singleLocationQuest ? "Confirm the quest location from the suggestions." : "Confirm the pickup and drop-off locations from the suggestions.", pickupSuggestions: pickupResult.suggestions ?? [], dropoffSuggestions: dropoffResult.suggestions ?? [] });
         }
         if (pickupResult.error || dropoffResult.error) return res.status(422).json({ msg: pickupResult.error || dropoffResult.error });
         const pickupLocation = pickupResult.location;
         const dropoffLocation = dropoffResult.location;
-        const policyError = [pickupLocation, dropoffLocation].some(location => /\b(steam tunnels?|hvac|rooftops?|domes?|construction sites?|locked (?:office|lab|laboratory|room|building|area)|private (?:area|building|residence))\b/i.test(`${location.formattedAddress} ${location.roomNumber ?? ""}`));
+        const policyError = [pickupLocation, dropoffLocation].some(location => /\b(steam tunnels?|hvac|rooftops?|domes?|construction sites?|locked (?:office|lab|laboratory|room|building|area)|private (?:area|building|residence))\b/i.test(`${location.formattedAddress} ${location.roomNumber ?? ""} ${location.additionalInstructions ?? ""}`));
         if (policyError) return res.status(400).json({ msg: "Choose an accessible public address. Restricted or locked locations cannot be used." });
-        if ([pickupLocation, dropoffLocation].some(location => /\bresidence hall\b/i.test(location.formattedAddress) && !/\b(front desk|lobby|authorized entrance)\b/i.test(`${location.formattedAddress} ${location.roomNumber ?? ""}`))) return res.status(400).json({ msg: "For residence halls, meet at the lobby or front desk unless you have authorization to enter." });
+        if ([pickupLocation, dropoffLocation].some(location => /\bresidence hall\b/i.test(`${location.formattedAddress} ${location.buildingName ?? ""}`) && !/\b(front desk|lobby|authorized entrance)\b/i.test(`${location.formattedAddress} ${location.roomNumber ?? ""} ${location.additionalInstructions ?? ""}`))) return res.status(400).json({ msg: "For residence halls, meet at the lobby or front desk unless you have authorization to enter." });
         const cleanDescription = sanitizeText(description, 150);
         const payload = {
             requester: req.user.kerb,
@@ -380,8 +419,8 @@ function initializeApi(runtimeEnv = {}) {
             paymentMethod,
             start: new Date(startMs).toISOString(),
             end: new Date(endMs).toISOString(),
-            pickup: [pickupLocation.formattedAddress, pickupLocation.roomNumber ? `Room ${pickupLocation.roomNumber}` : ""].filter(Boolean).join(", "),
-            dropoff: [dropoffLocation.formattedAddress, dropoffLocation.roomNumber ? `Room ${dropoffLocation.roomNumber}` : ""].filter(Boolean).join(", "),
+            pickup: [pickupLocation.formattedAddress, pickupLocation.roomNumber ? `Room ${pickupLocation.roomNumber}` : "", pickupLocation.additionalInstructions ? `Instructions: ${pickupLocation.additionalInstructions}` : ""].filter(Boolean).join(", "),
+            dropoff: [dropoffLocation.formattedAddress, dropoffLocation.roomNumber ? `Room ${dropoffLocation.roomNumber}` : "", dropoffLocation.additionalInstructions ? `Instructions: ${dropoffLocation.additionalInstructions}` : ""].filter(Boolean).join(", "),
             pickupLocation,
             dropoffLocation,
             lat: pickupLocation.lat,
@@ -484,8 +523,11 @@ function initializeApi(runtimeEnv = {}) {
         return res.status(410).json({ result: "fail", msg: "SideQuest sign-in now uses verified MIT email through Cloudflare Access." });
     });
 
-    app.delete("/api/logout", (_req, res) => {
-        res.json({ result: "success", logoutUrl: "/cdn-cgi/access/logout" });
+    app.delete("/api/logout", async (req, res, next) => {
+        try {
+            if (req.isAuthenticated()) await db.stopQuestLocationSharingForHelper(req.auth);
+            res.json({ result: "success", logoutUrl: "/cdn-cgi/access/logout" });
+        } catch (error) { next(error); }
     });
 
     app.get("/api/get-all-requests", async (req, res) => {
@@ -519,9 +561,12 @@ function initializeApi(runtimeEnv = {}) {
             const quest = await db.getQuestForViewer(req.params.id, req.auth);
             if (!quest) return res.status(404).json({ msg: "Quest not found or no longer available." });
             const kerbs = [quest.requester, quest.helper].filter(Boolean);
-            const users = await db.users.find({ kerb: { $in: kerbs } }, { projection: { kerb: 1, name: 1 } }).toArray();
+            const [users, requesterMetrics] = await Promise.all([
+                db.users.find({ kerb: { $in: kerbs } }, { projection: { kerb: 1, name: 1 } }).toArray(),
+                quest.requester ? db.getUserMetrics(quest.requester) : null,
+            ]);
             const names = new Map(users.map(user => [user.kerb, user.name]));
-            res.json({ data: { ...quest, requesterName: names.get(quest.requester) ?? quest.requester, helperName: quest.helper ? names.get(quest.helper) ?? quest.helper : null } });
+            res.json({ data: { ...quest, requesterName: names.get(quest.requester) ?? quest.requester, requesterRating: requesterMetrics?.rating ?? null, helperName: quest.helper ? names.get(quest.helper) ?? quest.helper : null } });
         } catch (error) { next(error); }
     });
 
@@ -535,7 +580,7 @@ function initializeApi(runtimeEnv = {}) {
             const origin = req.method === "POST" ? req.body?.origin : null;
             if (req.method === "POST" && (!schemas.latitude(origin?.lat) || !schemas.longitude(origin?.lng))) return res.status(400).json({ msg: "Provide a valid route origin." });
             const context = await db.getQuestDirectionsContext(req.params.id, req.auth, origin, req.query.deliveryVersion);
-            if (!context) return res.status(404).json({ msg: "Directions require an active quest and a current deliverer location." });
+            if (!context) return res.status(404).json({ msg: "Directions require a visible quest and a current route location." });
             const toRadians = degrees => degrees * Math.PI / 180;
             const latitudeDelta = toRadians(context.destination[0] - context.origin[0]);
             const longitudeDelta = toRadians(context.destination[1] - context.origin[1]);
@@ -543,14 +588,23 @@ function initializeApi(runtimeEnv = {}) {
             const latitude2 = toRadians(context.destination[0]);
             const haversineA = Math.sin(latitudeDelta / 2) ** 2 + Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(longitudeDelta / 2) ** 2;
             const distanceKm = 2 * 6371.0088 * Math.asin(Math.sqrt(Math.min(1, haversineA)));
-        const localAreaLimitKm = Number(env.ROUTE_LOCAL_DELIVERY_MAX_KM ?? 5);
+        const localAreaLimitKm = Number(env.ROUTE_LOCAL_DELIVERY_MAX_KM ?? 80.4672);
             if (!Number.isFinite(distanceKm) || !Number.isFinite(localAreaLimitKm) || localAreaLimitKm <= 0) return res.status(503).json({ msg: "Directions are temporarily unavailable." });
             if (distanceKm > localAreaLimitKm + 0.1) return res.status(422).json({ data: { code: "OutsideLocalArea" } });
+            const routeSlot = await acquireRouteSlot(env.SIDEQUEST_DB);
+            if (!routeSlot.allowed) return res.set("Retry-After", String(routeSlot.retryAfterSeconds)).status(429).json({ msg: "The routing service is busy. Please wait before trying again." });
             const router = mode === "foot" ? "routed-foot" : mode === "cycling" ? "routed-bike" : "routed-car";
             const coordinates = `${context.origin[1]},${context.origin[0]};${context.destination[1]},${context.destination[0]}`;
             const endpoint = `https://routing.openstreetmap.de/${router}/route/v1/driving/${coordinates}?overview=simplified&geometries=geojson&steps=false`;
-            const providerResponse = await fetch(endpoint, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8_000) });
+            const providerResponse = await fetch(endpoint, {
+                headers: {
+                    Accept: "application/json",
+                    "User-Agent": `SideQuest (+${env.APP_BASE_URL || "https://sidequest.pengen0427.workers.dev"})`,
+                },
+                signal: AbortSignal.timeout(8_000),
+            });
             const providerData = await providerResponse.json().catch(() => null);
+            if (providerResponse.status === 429) return res.set("Retry-After", providerResponse.headers.get("Retry-After") ?? "1").status(429).json({ msg: "The routing service is busy. Please wait before trying again." });
             if (providerData?.code === "NoRoute" || providerData?.code === "NoSegment" || (providerResponse.ok && !providerData?.routes?.[0]?.geometry?.coordinates?.length)) {
                 return res.json({ data: { code: "NoRoute" } });
             }
@@ -801,12 +855,18 @@ function initializeApi(runtimeEnv = {}) {
     app.patch("/api/profile/discovery", async (req, res, next) => {
         if (rateLimited(req, res, "discovery-preferences", 20)) return;
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
-        const { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled } = req.body ?? {};
+        const body = req.body ?? {};
+        const { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled } = body;
         if (!Array.isArray(interests) || interests.length > 10 || interests.some(value => !discovery.INTERESTS.includes(value))
             || !(campusRegion === null || discovery.CAMPUS_REGIONS.includes(campusRegion))
             || typeof personalizedRecommendationsEnabled !== "boolean" || typeof publicDiscoveryEnabled !== "boolean") return res.status(400).json({ msg: "Review your discovery settings and try again." });
+        if (Object.hasOwn(body, "preferredQuestCategories") && (!Array.isArray(body.preferredQuestCategories) || body.preferredQuestCategories.length > discovery.QUEST_CATEGORIES.length || body.preferredQuestCategories.some(value => !discovery.QUEST_CATEGORIES.includes(value)))) return res.status(400).json({ msg: "Choose valid quest categories." });
+        if (Object.hasOwn(body, "preferredQuestDistanceKm") && !(body.preferredQuestDistanceKm === null || [0.5, 1, 2, 5, 10, 25].includes(body.preferredQuestDistanceKm))) return res.status(400).json({ msg: "Choose a supported quest distance." });
+        if (Object.hasOwn(body, "preferredMinimumRewardCents") && (!Number.isSafeInteger(body.preferredMinimumRewardCents) || body.preferredMinimumRewardCents < 0 || body.preferredMinimumRewardCents > 100_000)) return res.status(400).json({ msg: "Enter a minimum reward from $0 to $1,000." });
+        if (Object.hasOwn(body, "preferredQuestCampusArea") && !(body.preferredQuestCampusArea === null || discovery.CAMPUS_REGIONS.includes(body.preferredQuestCampusArea))) return res.status(400).json({ msg: "Choose a supported quest campus area." });
+        if (Object.hasOwn(body, "questRecommendationsEnabled") && typeof body.questRecommendationsEnabled !== "boolean") return res.status(400).json({ msg: "Choose whether recommendations are enabled." });
         try {
-            if (!await db.updateDiscoveryPreferences(req.auth, { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled })) return res.status(404).json({ msg: "Your account could not be found." });
+            if (!await db.updateDiscoveryPreferences(req.auth, body)) return res.status(404).json({ msg: "Your account could not be found." });
             return res.json({ result: "success" });
         } catch (error) { next(error); }
     });
@@ -1004,10 +1064,13 @@ function initializeApi(runtimeEnv = {}) {
         if (rateLimited(req, res, "quest-location", 3, 60 * 1000)) return;
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
         if (!schemas.objectId(req.params.id)) return res.status(400).json({ msg: "Invalid quest ID." });
-        const { lat, lng } = req.body ?? {};
-        if (!schemas.latitude(lat) || !schemas.longitude(lng)) return res.status(400).json({ msg: "Provide valid location coordinates." });
+        const { lat, lng, accuracy = null, heading = null, speed = null } = req.body ?? {};
+        if (!schemas.latitude(lat) || !schemas.longitude(lng)
+            || (accuracy !== null && (typeof accuracy !== "number" || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 10_000))
+            || (heading !== null && (typeof heading !== "number" || !Number.isFinite(heading) || heading < 0 || heading >= 360))
+            || (speed !== null && (typeof speed !== "number" || !Number.isFinite(speed) || speed < 0 || speed > 100))) return res.status(400).json({ msg: "Provide a valid current location and GPS measurements." });
         try {
-            const quest = await db.updateQuestHelperLocation(req.params.id, req.auth, lat, lng);
+            const quest = await db.updateQuestHelperLocation(req.params.id, req.auth, { lat, lng, accuracy, heading, speed });
             if (!quest) return res.status(409).json({ msg: "Only the assigned acceptor can share a location while the quest is in progress." });
             res.json({ result: "success", updatedAt: quest.helperLocation.updatedAt });
         } catch (error) { next(error); }
@@ -1206,11 +1269,14 @@ function initializeApi(runtimeEnv = {}) {
 const handleExpressRequest = httpServerHandler({ port: 3000 });
 export async function runBackgroundJobs(runtimeEnv = {}) {
     if (!await initializeApi(runtimeEnv)) throw new Error("SideQuest API is not ready.");
-    const lifecycle = await db.reconcileQuestLifecycle();
-    const publishedReviews = await db.publishDueReviews();
-    const reviewReminders = await db.dueReviewReminders();
-    const removedImages = await db.cleanupUnattachedImages();
-    return { lifecycle, publishedReviews, reviewReminders, removedImages };
+    return writeLogging.runWithDatabaseWriteContext({ endpoint: "scheduled", method: "CRON" }, async () => {
+        const relationalRecordsMigrated = await db.client.migrateLegacyBatch(10);
+        const lifecycle = await db.reconcileQuestLifecycle();
+        const publishedReviews = await db.publishDueReviews();
+        const reviewReminders = await db.dueReviewReminders();
+        const removedImages = await db.cleanupUnattachedImages();
+        return { lifecycle, publishedReviews, reviewReminders, removedImages, relationalRecordsMigrated };
+    });
 }
 
 export default {

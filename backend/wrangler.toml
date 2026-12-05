@@ -11,7 +11,8 @@ ACCESS_EMAIL_DOMAIN = "mit.edu"
 ACCESS_TEAM_DOMAIN = "https://sparkling-morning-a0d7.cloudflareaccess.com"
 ACCESS_AUD = "81acc50331e334521061f1fdf270a8b8c2497495ebf2e4250de59f493f790422"
 APP_BASE_URL = "https://sidequest-5ui.pages.dev"
-ROUTE_LOCAL_DELIVERY_MAX_KM = "5"
+# Maximum straight-line route distance: 50 miles.
+ROUTE_LOCAL_DELIVERY_MAX_KM = "80.4672"
 
 [triggers]
 crons = ["*/5 * * * *"]
@@ -32,7 +33,8 @@ ALLOW_LOCAL_DEMO_IDENTITY = "true"
 DEV_AUTH_EMAIL = "test@mit.edu"
 ACCESS_EMAIL_DOMAIN = "mit.edu"
 APP_BASE_URL = "http://localhost:5174"
-ROUTE_LOCAL_DELIVERY_MAX_KM = "5"
+# Maximum straight-line route distance: 50 miles.
+ROUTE_LOCAL_DELIVERY_MAX_KM = "80.4672"
 
 [[env.dev.d1_databases]]
 binding = "SIDEQUEST_DB"

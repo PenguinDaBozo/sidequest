@@ -13,21 +13,23 @@ import UserLookupPage from "./pages/UserLookupPage";
 import RequestsPage from "./pages/RequestsPage";
 import SettingsPage from "./pages/SettingsPage";
 import SupportPage from "./pages/SupportPage";
+import LegalPage from "./pages/LegalPage";
 import Icon from "./components/Icon";
 import Logo from "./components/Logo";
 import Avatar from "./components/Avatar";
 import ChatPopup from "./components/ChatPopup";
 import FeedbackDialog from "./components/FeedbackDialog";
+import TermsAcceptanceDialog from "./components/TermsAcceptanceDialog";
 // import { mapRequests } from "./data/requests";
 import type { Request } from "./data/requests";
 import { deliveryFields, type DeliveryFields } from "./data/requests";
 import { useAuth } from "./AuthContext";
 import { broadcastAuthLogout } from "./authSession";
 
-type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq";
+type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq" | "terms" | "privacy";
 type UserSuggestion = { kerb: string; name: string; pfp?: string | null; rating: number | null };
 type Coordinates = { lat: number; lng: number } | null;
-const PAGE_NAMES = new Set<Page>(["map", "requests", "active", "profile", "my-quests", "admin", "users", "wallet", "settings", "help", "faq"]);
+const PAGE_NAMES = new Set<Page>(["map", "requests", "active", "profile", "my-quests", "admin", "users", "wallet", "settings", "help", "faq", "terms", "privacy"]);
 
 function selectedDropoffCoordinates(): Coordinates {
   try {
@@ -40,9 +42,11 @@ function selectedDropoffCoordinates(): Coordinates {
 }
 
 function pageFromLocation(): Page {
+  if (/^\/terms\/?$/i.test(window.location.pathname)) return "terms";
+  if (/^\/privacy\/?$/i.test(window.location.pathname)) return "privacy";
   if (/^\/quests\/[0-9a-fA-F]{24}\/?$/.test(window.location.pathname)) return "active";
   const requestedPage = new URLSearchParams(window.location.search).get("page");
-  return requestedPage && PAGE_NAMES.has(requestedPage as Page) ? requestedPage as Page : "map";
+  return requestedPage && PAGE_NAMES.has(requestedPage as Page) ? requestedPage as Page : "requests";
 }
 
 function questIdFromLocation() {
@@ -56,7 +60,8 @@ function isProtectedAppPath() {
 export default function App() {
   const [page, setPage] = useState<Page>(pageFromLocation);
   const [menuOpen, setMenuOpen] = useState(false);
-  const { isLoggedIn, checkingSession, authIssue, setUserName, userName, userKerb } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+  const { isLoggedIn, checkingSession, authIssue, termsAcceptanceRequired, setTermsAcceptanceRequired, setIsLoggedIn, setUserName, userName, userKerb } = useAuth();
   const [dropoffOpen, setDropoffOpen] = useState(false);
   const [dropoffAddress, setDropoffAddress] = useState(() => localStorage.getItem("sidequest-default-dropoff") || "Current location");
   const [dropoffCoordinates, setDropoffCoordinates] = useState<Coordinates>(selectedDropoffCoordinates);
@@ -92,17 +97,75 @@ export default function App() {
   const menuRef = useDismissible<HTMLElement>(menuOpen, () => setMenuOpen(false), "global-popover", [menuTriggerRef]);
   const userSearchRef = useDismissible<HTMLFormElement>(userSuggestionsOpen, () => setUserSuggestionsOpen(false), "global-popover");
   const notificationPanelRef = useDismissible<HTMLElement>(notificationOpen, () => setNotificationOpen(false), "global-popover", [notificationTriggerRef]);
+
+  async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 3500);
+    try {
+      await apiFetch("/api/logout", { method: "DELETE", cache: "no-store", signal: controller.signal });
+    } catch {
+      // Always complete Cloudflare Access logout, even if location cleanup is unavailable.
+    } finally {
+      window.clearTimeout(timeout);
+    }
+    broadcastAuthLogout();
+    const returnTo = encodeURIComponent(`${window.location.origin}/`);
+    window.location.assign(`${window.location.origin}/cdn-cgi/access/logout?returnTo=${returnTo}`);
+  }
+
+  function openHeaderUserProfile(user: UserSuggestion) {
+    setUserProfileKerb(user.kerb);
+    setUserSearchQuery("");
+    setUserSuggestionsOpen(false);
+    setUserSuggestionIndex(-1);
+    setUserSearchVersion(version => version + 1);
+    void apiFetch("/api/users/recent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kerb: user.kerb }) });
+    navigate("users");
+  }
+
+  async function submitHeaderUserSearch() {
+    const search = userSearchQuery.trim();
+    if (search.length < 2) return;
+    let matches = userSuggestions;
+    if (!matches.length || userSuggestionsLoading) {
+      try {
+        const response = await apiFetch(`/api/users/search?q=${encodeURIComponent(search)}`);
+        const result = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(result?.msg ?? "Could not search users.");
+        matches = result?.data?.users ?? [];
+      } catch {
+        setUserSuggestionsOpen(false);
+        setUserSearchVersion(version => version + 1);
+        navigate("users");
+        return;
+      }
+    }
+    const normalized = search.toLocaleLowerCase();
+    const match = (userSuggestionIndex >= 0 ? matches[userSuggestionIndex] : undefined)
+      ?? matches.find(user => user.kerb.toLocaleLowerCase() === normalized || user.name.toLocaleLowerCase() === normalized)
+      ?? matches[0];
+    if (match) openHeaderUserProfile(match);
+    else {
+      setUserProfileKerb("");
+      setUserSuggestionsOpen(false);
+      setUserSearchVersion(version => version + 1);
+      navigate("users");
+    }
+  }
   const selectedRequest = (page === "active" && String(routeRequest?.id) === String(selectedRequestId) ? routeRequest : null)
     ?? requests.find((request) => String(request.id) === String(selectedRequestId))
     ?? (page === "active" ? undefined : requests[0]);
   const activeAcceptedQuestCount = requests.filter(request => request.helper === userKerb
     && ["in_progress", "pending_review", "awaiting_payment", "payment_sent", "disputed"].includes(request.status ?? "open")).length;
   const compactQuestHeader = page === "active" && Boolean(selectedRequest);
+  const showMobileNavigation = page !== "active" && !chatOpen;
 
   useEffect(() => {
-    if (checkingSession || isLoggedIn || !isProtectedAppPath()) return;
+    if (checkingSession || isLoggedIn || termsAcceptanceRequired || !isProtectedAppPath()) return;
     window.location.replace("/");
-  }, [checkingSession, isLoggedIn]);
+  }, [checkingSession, isLoggedIn, termsAcceptanceRequired]);
 
   useEffect(() => {
     if (!isLoggedIn) { setIsAdmin(false); return; }
@@ -145,6 +208,7 @@ export default function App() {
           reward: (cents / 100).toFixed(2), rewardCents: cents, location: raw.pickup || (raw.lat != null && raw.lng != null ? "Location shown on the map" : "Location not provided"),
           distance: "", posted: raw.createdAt ? new Date(raw.createdAt).toLocaleString() : "Posting time unavailable", lat: raw.lat ?? null, lng: raw.lng ?? null,
           poster: raw.requesterName ?? raw.requester ?? "Unknown user", start: raw.start ?? null, end: raw.end ?? null, pickup: raw.pickup ?? null, dropoff: raw.dropoff ?? null, pickupLocation: raw.pickupLocation ?? null, dropoffLocation: raw.dropoffLocation ?? null,
+          requesterRating: raw.requesterRating ?? null,
           createdAt: raw.createdAt ?? null, expiresAt: raw.expiresAt ?? null, expired: Boolean(raw.expired), expirationGraceUntil: raw.expirationGraceUntil ?? null, lastCancellation: raw.lastCancellation ?? null, imageUrl: raw.imageUrl ?? null,
           status: raw.status, questStage: raw.questStage, helper: raw.helper ?? null, requester: raw.requester ?? null, acceptedAt: raw.acceptedAt ?? null,
           agreementSnapshot: raw.agreementSnapshot, completionSubmission: raw.completionSubmission, completionReceipt: raw.completionReceipt, requesterApprovedAt: raw.requesterApprovedAt ?? null,
@@ -316,8 +380,11 @@ export default function App() {
       setRouteRequest(null);
     }
     const url = new URL(window.location.href);
-    if (url.pathname.startsWith("/quests/")) url.pathname = "/app";
-    if (next === "map") url.searchParams.delete("page");
+    if (url.pathname.startsWith("/quests/") || /^\/(?:terms|privacy)\/?$/i.test(url.pathname)) url.pathname = "/app";
+    if (next === "terms" || next === "privacy") {
+      url.pathname = `/${next}`;
+      url.searchParams.delete("page");
+    } else if (next === "map") url.searchParams.set("page", "map");
     else url.searchParams.set("page", next);
     window.history.pushState({ page: next }, "", `${url.pathname}${url.search}${url.hash}`);
     setMenuOpen(false);
@@ -367,9 +434,18 @@ export default function App() {
   if (checkingSession) {
     return <main className="sign-in"><div className="sign-in-brand"><Logo /></div><p className="sign-in-loading" role="status">Loading SideQuest…</p></main>;
   }
+  if (termsAcceptanceRequired) {
+    return <TermsAcceptanceDialog
+      onAccepted={() => { setTermsAcceptanceRequired(false); setIsLoggedIn(true); }}
+      onSignOut={() => { void signOut(); }}
+    />;
+  }
   if (!isLoggedIn) {
     if (page === "help" || page === "faq") {
       return <SupportPage page={page} onNavigate={navigate} />;
+    }
+    if (page === "terms" || page === "privacy") {
+      return <LegalPage page={page} onNavigate={navigate} />;
     }
     if (isProtectedAppPath()) {
       return <main className="sign-in"><div className="sign-in-brand"><Logo /></div><p className="sign-in-loading" role="status">Returning to the public landing page…</p></main>;
@@ -378,7 +454,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F9F9] text-[#102A3A]">
+    <div className={`app-shell min-h-screen bg-[#F7F9F9] text-[#102A3A] ${showMobileNavigation ? "app-shell--mobile-nav" : ""}`}>
       <header className={`relative z-50 h-16 border-b ${compactQuestHeader ? "hidden border-neutral-200 bg-white lg:block" : "border-[#BED8D4] bg-[#F7F9F9]"}`}>
         <div className="flex h-full items-center gap-4 px-4 sm:px-6">
           <button
@@ -389,7 +465,10 @@ export default function App() {
           >
             <Icon name="menu" size={21} />
           </button>
-          <button type="button" onClick={() => navigate("map")} aria-label="SideQuest home" className="shrink-0 rounded text-[18px] font-black tracking-[-0.8px] text-[#102A3A] hover:text-[#08679e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">sidequest</button>
+          <button type="button" onClick={() => navigate("requests")} aria-label="SideQuest home" className="shrink-0 rounded text-[18px] font-black tracking-[-0.8px] text-[#102A3A] hover:text-[#08679e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">sidequest.</button>
+          {!compactQuestHeader && <nav className="desktop-primary-nav" aria-label="Main navigation">
+            {([{ id: "requests", label: "Explore" }, { id: "map", label: "Map" }, { id: "my-quests", label: "My quests" }] as const).map(item => <button key={item.id} type="button" onClick={() => navigate(item.id)} aria-current={page === item.id ? "page" : undefined}>{item.label}</button>)}
+          </nav>}
           {!compactQuestHeader && <button onClick={() => setDropoffOpen(true)}
             className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-2 py-2 text-sm font-semibold text-[#102A3A] hover:bg-[#BED8D4]/30 sm:flex"
             aria-label="Choose drop-off address">
@@ -400,8 +479,8 @@ export default function App() {
 
           {compactQuestHeader ? <div className="flex-1" /> : <form
             ref={userSearchRef}
-            className="relative flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-[#BED8D4] bg-white px-4 focus-within:border-[#2081C3]"
-            onSubmit={(event) => { event.preventDefault(); if (userSearchQuery.trim().length >= 2) { setUserProfileKerb(""); setUserSuggestionsOpen(false); setUserSearchVersion(version => version + 1); navigate("users"); } }}
+            className={`app-global-search relative flex h-10 min-w-0 flex-1 items-center gap-2 border border-[#BED8D4] bg-white px-4 focus-within:border-[#2081C3] ${userSuggestionsOpen && userSearchQuery.trim().length >= 2 ? "rounded-t-full rounded-b-none" : "rounded-full"}`}
+            onSubmit={(event) => { event.preventDefault(); void submitHeaderUserSearch(); }}
           >
             <Icon name="search" size={18} />
             <label htmlFor="user-search" className="sr-only">
@@ -417,7 +496,7 @@ export default function App() {
                 else if (event.key === "ArrowUp" && userSuggestions.length) { event.preventDefault(); setUserSuggestionIndex(index => index <= 0 ? userSuggestions.length - 1 : index - 1); setUserSuggestionsOpen(true); }
                 else if (event.key === "Enter" && userSuggestionsOpen && userSuggestionIndex >= 0 && userSuggestions[userSuggestionIndex]) {
                   event.preventDefault();
-                  const user = userSuggestions[userSuggestionIndex]; setUserSearchQuery(user.kerb); setUserProfileKerb(user.kerb); setUserSuggestionsOpen(false); void apiFetch("/api/users/recent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kerb: user.kerb }) }); navigate("users");
+                  openHeaderUserProfile(userSuggestions[userSuggestionIndex]);
                 } else if (event.key === "Escape") setUserSuggestionsOpen(false);
               }}
               aria-autocomplete="list"
@@ -426,15 +505,8 @@ export default function App() {
               placeholder="Search users by name or username"
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
             />
-            {userSuggestionsOpen && userSearchQuery.trim().length >= 2 && <div id="user-search-suggestions" role="listbox" aria-label="Matching user profiles" className="absolute left-0 right-0 top-full z-[100] overflow-hidden rounded-b-xl rounded-t-none border border-[#BED8D4] bg-white py-1 shadow-xl">
-              {userSuggestions.length ? userSuggestions.map((user, index) => <button key={user.kerb} type="button" role="option" aria-selected={index === userSuggestionIndex} onClick={() => {
-                setUserSearchQuery(user.kerb);
-                setUserProfileKerb(user.kerb);
-                setUserSuggestionsOpen(false);
-                setUserSuggestionIndex(-1);
-                void apiFetch("/api/users/recent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kerb: user.kerb }) });
-                navigate("users");
-              }} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[#EAF3F2]">
+            {userSuggestionsOpen && userSearchQuery.trim().length >= 2 && <div id="user-search-suggestions" role="listbox" aria-label="Matching user profiles" className="absolute left-[-1px] right-[-1px] top-full z-[100] -mt-px overflow-hidden rounded-b-xl rounded-t-none border border-t-0 border-[#BED8D4] bg-white py-1 shadow-xl">
+              {userSuggestions.length ? userSuggestions.map((user, index) => <button key={user.kerb} type="button" role="option" aria-selected={index === userSuggestionIndex} onClick={() => openHeaderUserProfile(user)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[#EAF3F2]">
                 <Avatar initials={user.name.slice(0, 1).toUpperCase()} imageUrl={user.pfp} />
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[#102A3A]">{user.name}</span><span className="block truncate text-xs text-slate-500">{user.kerb}</span></span>
                 {user.rating != null && <span className="shrink-0 text-xs text-slate-500">★ {user.rating.toFixed(1)}</span>}
@@ -455,13 +527,14 @@ export default function App() {
             const unreadMessages = notifications.filter(item => item.type === "message" && !item.readAt);
             unreadMessages.forEach(item => { void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" }); });
             if (unreadMessages.length) setNotifications(current => current.map(item => item.type === "message" ? { ...item, readAt: new Date().toISOString() } : item));
-          }} className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md text-slate-600 transition hover:bg-[#BED8D4]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#102A3A]">
+          }} className="app-header-messages relative grid h-10 w-10 shrink-0 place-items-center rounded-md text-slate-600 transition hover:bg-[#BED8D4]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#102A3A]">
             <Icon name={chatOpen ? "x" : "chat"} size={20} />
             {chatUnread && <span aria-label="Unread messages" className="absolute right-1 top-1 h-3 w-3 rounded-full border-2 border-[#F7F9F9] bg-red-500" />}
           </button>
           {!compactQuestHeader && (
             <button onClick={() => setPostingRequest(true)} aria-label="Post a quest"
-              className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[#08679e] px-3 py-2 text-sm font-bold text-white hover:bg-[#075785]">
+              className="app-header-post flex shrink-0 items-center gap-1.5 rounded-lg bg-[#08679e] px-3 py-2 text-sm font-bold text-white hover:bg-[#075785]"
+            >
               <span className="hidden min-[390px]:inline">+ Post a quest</span>
             </button>
           )}
@@ -539,23 +612,44 @@ export default function App() {
             </button>
           ))}
           <div className="mt-auto">
-            <button onClick={() => {
-              broadcastAuthLogout();
-              const returnTo = encodeURIComponent(`${window.location.origin}/`);
-              window.location.assign(`${window.location.origin}/cdn-cgi/access/logout?returnTo=${returnTo}`);
-            }} className="mt-1 w-full rounded-md px-3 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">
-              Sign out
+            <button type="button" onClick={() => void signOut()} disabled={signingOut} className="mt-1 w-full rounded-md px-3 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25 disabled:opacity-60">
+              {signingOut ? "Signing out…" : "Sign out"}
             </button>
             <div className="flex flex-wrap items-center gap-1 border-t border-[#BED8D4] pt-2">
-              <button type="button" onClick={() => navigate("help")} aria-current={page === "help" ? "page" : undefined} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-600 hover:bg-[#BED8D4]/25 aria-[current=page]:bg-[#BED8D4]/45 aria-[current=page]:text-[#08679e]">Help</button>
+              <button type="button" onClick={() => navigate("help")} aria-current={page === "help" ? "page" : undefined} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-600 hover:bg-[#BED8D4]/25 hover:underline underline-offset-4 aria-[current=page]:bg-[#BED8D4]/45 aria-[current=page]:text-[#08679e]">Help</button>
               <span aria-hidden="true" className="text-slate-400">·</span>
-              <button type="button" onClick={() => navigate("faq")} aria-current={page === "faq" ? "page" : undefined} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-600 hover:bg-[#BED8D4]/25 aria-[current=page]:bg-[#BED8D4]/45 aria-[current=page]:text-[#08679e]">FAQ</button>
+              <button type="button" onClick={() => navigate("faq")} aria-current={page === "faq" ? "page" : undefined} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-600 hover:bg-[#BED8D4]/25 hover:underline underline-offset-4 aria-[current=page]:bg-[#BED8D4]/45 aria-[current=page]:text-[#08679e]">FAQ</button>
               <span aria-hidden="true" className="text-slate-400">·</span>
-              <button onClick={() => { setMenuOpen(false); setFeedbackOpen(true); }} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25">Feedback</button>
+              <button onClick={() => { setMenuOpen(false); setFeedbackOpen(true); }} className="rounded-md px-3 py-3 text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25 hover:underline underline-offset-4">Feedback</button>
             </div>
           </div>
         </div>
       </aside>
+      {showMobileNavigation && <nav className="mobile-bottom-nav" aria-label="Main navigation">
+        <button type="button" onClick={() => navigate("requests")} aria-current={page === "requests" ? "page" : undefined}>
+          <Icon name="grid" size={21} /><span>Explore</span>
+        </button>
+        <button type="button" onClick={() => navigate("my-quests")} aria-current={page === "my-quests" ? "page" : undefined}>
+          <Icon name="book" size={21} /><span>Quests</span>
+        </button>
+        <button type="button" className="mobile-post-action" onClick={() => setPostingRequest(true)} aria-label="Post a quest">
+          <span><Icon name="plus" size={24} /></span><span>Post</span>
+        </button>
+        <button type="button" onClick={() => {
+          setChatRequestId("");
+          setChatUnread(false);
+          setNotificationOpen(false);
+          setChatOpen(true);
+          const unreadMessages = notifications.filter(item => item.type === "message" && !item.readAt);
+          unreadMessages.forEach(item => { void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" }); });
+          if (unreadMessages.length) setNotifications(current => current.map(item => item.type === "message" ? { ...item, readAt: new Date().toISOString() } : item));
+        }} aria-current={chatOpen ? "page" : undefined}>
+          <span className="mobile-nav-icon"><Icon name="chat" size={21} />{chatUnread && <i aria-label="Unread messages" />}</span><span>Chat</span>
+        </button>
+        <button type="button" onClick={() => { setUserProfileKerb(userKerb); setUserSearchQuery(""); navigate("users"); }} aria-current={page === "users" && userProfileKerb === userKerb ? "page" : undefined}>
+          <Icon name="user" size={21} /><span>Profile</span>
+        </button>
+      </nav>}
       <PostRequestDialog open={postingRequest} onClose={() => setPostingRequest(false)} onPosted={(message) => {
           setPostingRequest(false);
           setQuestSubmissionNotice(message);
@@ -582,6 +676,7 @@ export default function App() {
 
 {(page === "wallet" || page === "settings") && <SettingsPage key={page} initialTab={page === "wallet" ? "payment" : "personalization"} />}
 {(page === "help" || page === "faq") && <SupportPage page={page} onNavigate={navigate} onFeedback={() => setFeedbackOpen(true)} />}
+{(page === "terms" || page === "privacy") && <LegalPage page={page} onNavigate={navigate} />}
 
 {page === "active" && !selectedRequest && <main role={routeRequestLoading ? "status" : "alert"} className="mx-auto max-w-4xl px-5 py-16 text-center text-slate-600">{routeRequestLoading ? "Loading quest details…" : "Quest not found or no longer available."}</main>}
 {page === "active" && selectedRequest && (
@@ -598,6 +693,11 @@ export default function App() {
     onViewUser={kerb => { setUserSearchQuery(kerb); setUserProfileKerb(kerb); navigate("users"); }}
     onMessage={() => { setNotificationOpen(false); setChatRequestId(String(selectedRequest.id)); setChatOpen(true); }}
     onComplete={() => { setRequestsVersion(version => version + 1); }}
+    onQuestUpdate={quest => {
+      const id = String(quest.id ?? selectedRequest.id);
+      setRequests(current => current.map(item => String(item.id) === id ? { ...item, ...quest } : item));
+      setRouteRequest(current => current && String(current.id) === id ? { ...current, ...quest } : current);
+    }}
     onCancelled={(status, cancellation) => {
       if (status === "open") {
         setRequests(current => current.map(request => String(request.id) === String(selectedRequest.id)

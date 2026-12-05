@@ -31,6 +31,7 @@ function toLocation(feature, roomNumber = "") {
         providerPlaceId,
         ...(buildingName ? { buildingName } : {}),
         ...(clean(roomNumber, 30) ? { roomNumber: clean(roomNumber, 30) } : {}),
+        ...(clean(roomNumber, 30) ? { roomNumberSource: "user_provided" } : {}),
     };
 }
 
@@ -50,7 +51,12 @@ function normalizeStructuredLocation(value) {
         provider: clean(value.provider, 32) || "photon",
         providerPlaceId: clean(value.providerPlaceId, 120),
         ...(clean(value.buildingName, 120) ? { buildingName: clean(value.buildingName, 120) } : {}),
-        ...(clean(value.roomNumber, 30) ? { roomNumber: clean(value.roomNumber, 30) } : {}),
+        ...(clean(value.buildingId, 16) ? { buildingId: clean(value.buildingId, 16) } : {}),
+        ...(clean(value.locationType, 32) && ["mit_building", "campus_location", "street_address"].includes(value.locationType) ? { locationType: clean(value.locationType, 32) } : {}),
+        ...(clean(value.displayLabel, 120) ? { displayLabel: clean(value.displayLabel, 120) } : {}),
+        ...(clean(value.streetAddress, 180) ? { streetAddress: clean(value.streetAddress, 180) } : {}),
+        ...(clean(value.roomNumber, 30) ? { roomNumber: clean(value.roomNumber, 30), roomNumberSource: "user_provided" } : {}),
+        ...(clean(value.additionalInstructions, 300) ? { additionalInstructions: clean(value.additionalInstructions, 300) } : {}),
     };
 }
 
@@ -79,6 +85,19 @@ async function geocodeLegacyAddress(address, roomNumber = "") {
 
 async function resolveLocation(value) {
     if (typeof value === "string") return geocodeLegacyAddress(value);
+    if (typeof value?.typedAddress === "string") {
+        if (!schemas.roomNumber(value.roomNumber)) return { error: "Enter a valid room number." };
+        const address = clean(value.typedAddress);
+        const houseNumber = address.match(/^(\d+[a-z]?(?:-\d+)?)\s+[^,]+,\s*[^,]+,\s*[^,]+/i)?.[1];
+        if (!houseNumber) return { error: "Enter a full street address with city and state, or select a location from the suggestions." };
+        const result = await geocodeLegacyAddress(address, value.roomNumber);
+        if (!result.location) return result;
+        if (!new RegExp(`(?:^|,\\s*)${houseNumber}\\s+`, "i").test(result.location.formattedAddress)) {
+            return { error: "We couldn’t confirm that street number. Check the address or select a suggestion." };
+        }
+        const additionalInstructions = clean(value.additionalInstructions, 300);
+        return { location: { ...result.location, locationType: "street_address", ...(additionalInstructions ? { additionalInstructions } : {}) } };
+    }
     const location = normalizeStructuredLocation(value);
     return location ? { location } : { error: "Choose a valid address with a confirmed map location." };
 }
