@@ -143,8 +143,8 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
           {mobileSearch && <button type="button" onClick={() => setMobileSearch("")} aria-label="Clear quest search"><Icon name="x" size={18} /></button>}
           <button type="button" onClick={() => setSortSheetOpen(true)} aria-label={`Sort quests, currently ${selectedSort}`} aria-haspopup="dialog"><Icon name="settings" size={19} /></button>
         </label>
-        <div className="quest-category-scroll min-w-0 overflow-x-auto overscroll-x-contain" role="group" aria-label="Quest categories" tabIndex={0}>
-          <div className="flex w-max min-w-full flex-nowrap justify-between gap-3">
+        <div className="quest-category-scroll quest-category-tabs min-w-0 overflow-x-auto overscroll-x-contain" role="group" aria-label="Quest categories" tabIndex={0}>
+          <div className="flex w-full min-w-full flex-nowrap">
           {availableCategories.map(value => <button key={value} type="button" onClick={() => setCategory(value)} aria-pressed={category === value} className={`flex min-w-[82px] shrink-0 flex-col items-center gap-2 px-4 py-3 text-xs font-semibold transition ${category === value ? "text-[#08679e]" : "text-slate-600 hover:text-[#2081C3]"}`}><Icon name={categoryIcons[value]} size={22} /><span>{value === "All" ? "All quests" : value}</span></button>)}
           </div>
         </div>

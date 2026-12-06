@@ -115,6 +115,13 @@ body {
   display: none;
 }
 
+.quest-category-tabs { border: 1px solid var(--sq-border); border-radius: .75rem; }
+.quest-category-tabs > div { gap: 0; }
+.quest-category-tabs button { flex: 1 0 82px; border-right: 1px solid var(--sq-border); background: var(--sq-surface); }
+.quest-category-tabs button:last-child { border-right: 0; }
+.quest-category-tabs button[aria-pressed="true"] { background: var(--sq-brand); color: #fff; }
+.quest-category-tabs button:hover:not([aria-pressed="true"]) { background: var(--sq-surface-soft); }
+
 .legal-content section {
   display: grid;
   gap: 0.35rem;
@@ -522,9 +529,8 @@ button { touch-action: manipulation; }
   .mobile-quest-search input::-webkit-search-cancel-button { display: none; }
   .mobile-quest-search button { display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; border: 0; background: transparent; color: var(--sq-text-muted); }
   .mobile-quest-search button:focus-visible { outline: 2px solid var(--sq-focus); border-radius: .5rem; }
-  .requests-page .quest-category-scroll[aria-label="Quest categories"] > div { gap: .45rem; }
-  .requests-page .quest-category-scroll[aria-label="Quest categories"] button { min-width: auto; flex-direction: row; gap: .45rem; border: 1px solid var(--sq-border); border-radius: 999px; padding: .55rem .8rem; background: var(--sq-surface); font-size: .78rem; }
-  .requests-page .quest-category-scroll[aria-label="Quest categories"] button[aria-pressed="true"] { background: var(--sq-surface-selected); color: var(--sq-link); }
+  .requests-page .quest-category-tabs button { min-width: 82px; flex-direction: column; gap: .45rem; border: 0; border-right: 1px solid var(--sq-border); border-radius: 0; padding: .7rem .55rem; background: var(--sq-surface); font-size: .75rem; }
+  .requests-page .quest-category-tabs button[aria-pressed="true"] { background: var(--sq-brand); color: #fff; }
   .mobile-sort-summary { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: .7rem; color: var(--sq-text-muted); font-size: .82rem; }
   .mobile-sort-summary button { display: flex; min-height: 44px; align-items: center; gap: .25rem; border: 0; background: transparent; color: var(--sq-text); font: inherit; font-weight: 650; }
   .desktop-sort-options, .desktop-quest-list { display: none !important; }
