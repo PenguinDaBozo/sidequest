@@ -48,6 +48,8 @@ function dueLabel(date: Date) { return `Due ${date.toLocaleDateString([], { mont
 export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
+  const photoPreviewRef = useRef<HTMLDivElement>(null);
+  const photoPreviewTrigger = useRef<HTMLButtonElement>(null);
   const dropoffEdited = useRef(false);
   const dirty = useRef(false);
   const submissionKey = useRef(crypto.randomUUID());
@@ -58,6 +60,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   const [pay, setPay] = useState("5");
   const [paymentMethod, setPaymentMethod] = useState("Cash");
   const [photos, setPhotos] = useState<QuestPhoto[]>([]);
+  const [photoPreviewIndex, setPhotoPreviewIndex] = useState<number | null>(null);
   const [photoProgress, setPhotoProgress] = useState("");
   const [photoError, setPhotoError] = useState("");
   const [photoUploading, setPhotoUploading] = useState(false);
@@ -86,6 +89,18 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
     if (open && element && !element.open) element.showModal();
     else if (!open && element?.open) element.close();
   }, [open]);
+  useEffect(() => {
+    if (photoPreviewIndex === null) {
+      photoPreviewTrigger.current?.focus();
+      return;
+    }
+    photoPreviewRef.current?.focus();
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setPhotoPreviewIndex(null); }
+    };
+    window.addEventListener("keydown", closeOnEscape, true);
+    return () => window.removeEventListener("keydown", closeOnEscape, true);
+  }, [photoPreviewIndex]);
   useEffect(() => {
     if (!open) return;
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
@@ -133,6 +148,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   }
   function resetForm() {
     dirty.current = false;
+    setPhotoPreviewIndex(null);
     setTitle(""); setDescription(""); setCategory(""); setPay("5"); setPhotos([]); setPhotoError("");
     setPickup(null); setDropoff(dropoffPrefill.address); setPickupRoom(""); setDropoffRoom(dropoffPrefill.roomNumber);
     setPickupInstructions(""); setDropoffInstructions(dropoffPrefill.instructions); setSameLocation(false); setIncludeSecondLocation(false);
@@ -265,7 +281,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
             {!photos.length ? <button type="button" className="post-request-dropzone" disabled={busy || photoUploading} onClick={() => photoInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={handlePhotoDrop}>
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6"><path d="M4 5a2 2 0 0 1 2-2h8M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M15 3h6m-3-3v6M8 16l3-3 2 2 2-2 3 3M8 9h.01" /></svg>
               <strong>{photoUploading ? photoProgress : "Add photos"}</strong><span>Choose photos or drag them here</span>
-            </button> : <div className="post-request-photos">{photos.map((photo, index) => <figure key={photo.id} draggable={!photoUploading} onDragStart={event => { event.dataTransfer.setData("text/plain", String(index)); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const from = Number(event.dataTransfer.getData("text/plain")); if (Number.isInteger(from) && from !== index) setPhotos(current => { const next = [...current]; const [item] = next.splice(from, 1); next.splice(index, 0, item); markDirty(); return next; }); }} className="post-request-photo"><img src={photo.url} alt={photo.name} /><figcaption>{index === 0 ? "Primary photo" : photo.name}</figcaption><div className="post-request-photo-actions"><button type="button" aria-label={`Move photo ${index + 1} earlier`} disabled={index === 0 || photoUploading} onClick={() => reorderPhoto(index, -1)}>←</button><button type="button" aria-label={`Move photo ${index + 1} later`} disabled={index === photos.length - 1 || photoUploading} onClick={() => reorderPhoto(index, 1)}>→</button><button type="button" aria-label={`Remove photo ${index + 1}`} disabled={photoUploading} onClick={() => { markDirty(); setPhotos(current => current.filter(item => item.id !== photo.id)); }}>×</button></div></figure>)}
+            </button> : <div className="post-request-photos">{photos.map((photo, index) => <figure key={photo.id} draggable={!photoUploading} onDragStart={event => { event.dataTransfer.setData("text/plain", String(index)); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const from = Number(event.dataTransfer.getData("text/plain")); if (Number.isInteger(from) && from !== index) setPhotos(current => { const next = [...current]; const [item] = next.splice(from, 1); next.splice(index, 0, item); markDirty(); return next; }); }} className="post-request-photo"><button type="button" className="post-request-photo-preview" aria-label={`Preview photo ${index + 1}: ${photo.name}`} onClick={event => { photoPreviewTrigger.current = event.currentTarget; setPhotoPreviewIndex(index); }}><img src={photo.url} alt={photo.name} /><span>View</span></button><figcaption>{index === 0 ? "Primary photo" : photo.name}</figcaption><div className="post-request-photo-actions"><button type="button" aria-label={`Move photo ${index + 1} earlier`} disabled={index === 0 || photoUploading} onClick={() => reorderPhoto(index, -1)}>←</button><button type="button" aria-label={`Move photo ${index + 1} later`} disabled={index === photos.length - 1 || photoUploading} onClick={() => reorderPhoto(index, 1)}>→</button><button type="button" aria-label={`Remove photo ${index + 1}`} disabled={photoUploading} onClick={() => { markDirty(); setPhotos(current => current.filter(item => item.id !== photo.id)); }}>×</button></div></figure>)}
               {photos.length < 4 && <button type="button" className="post-request-add-photo" disabled={busy || photoUploading} onClick={() => photoInput.current?.click()}><span aria-hidden="true">＋</span>Add more</button>}</div>}
             {photoUploading && <p role="status" className="post-request-help">{photoProgress}</p>}{photoError && <p role="alert" className="post-request-error">{photoError}</p>}
           </div>
@@ -300,5 +316,6 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
       <div className="post-request-submit-bar"><button type="submit" disabled={busy || photoUploading} className="post-request-submit">{photoUploading ? photoProgress || "Uploading photos…" : busy ? "Posting…" : "Post quest"}</button></div>
     </form>
     {confirmDiscard && <div className="post-request-confirm"><div role="alertdialog" aria-modal="true" aria-labelledby="discard-title" className="post-request-confirm-card"><h3 id="discard-title">Discard this quest?</h3><p>Your title, details, and photos will be cleared.</p><div><button type="button" onClick={() => setConfirmDiscard(false)}>Keep editing</button><button type="button" onClick={discardAndClose}>Discard quest</button></div></div></div>}
+    {photoPreviewIndex !== null && photos[photoPreviewIndex] && <div ref={photoPreviewRef} role="dialog" aria-modal="true" aria-label={`Photo ${photoPreviewIndex + 1} of ${photos.length}`} tabIndex={-1} className="post-request-photo-lightbox" onClick={event => { if (event.target === event.currentTarget) setPhotoPreviewIndex(null); }}><button type="button" className="post-request-photo-lightbox-close" aria-label="Close photo preview" onClick={() => setPhotoPreviewIndex(null)}>×</button><button type="button" className="post-request-photo-lightbox-nav" aria-label="Previous photo" disabled={photos.length < 2} onClick={() => setPhotoPreviewIndex((photoPreviewIndex + photos.length - 1) % photos.length)}>‹</button><img src={photos[photoPreviewIndex].url} alt={photos[photoPreviewIndex].name} /><button type="button" className="post-request-photo-lightbox-nav" aria-label="Next photo" disabled={photos.length < 2} onClick={() => setPhotoPreviewIndex((photoPreviewIndex + 1) % photos.length)}>›</button><p>{photoPreviewIndex + 1} of {photos.length} · {photos[photoPreviewIndex].name}</p></div>}
   </dialog>;
 }
