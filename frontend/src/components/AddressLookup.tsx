@@ -220,9 +220,10 @@ export default function AddressLookup({ id, label, placeholder, initialValue = "
     { label: "MIT campus locations", matches: results.filter(result => result.locationType === "mit_building" || result.locationType === "campus_location") },
     { label: "Street addresses", matches: results.filter(result => result.locationType === "street_address") },
   ].filter(group => group.matches.length);
-  return <div ref={rootRef} className="relative">
+  const canUseTypedAddress = Boolean(onUseTypedAddress && query.trim().length >= 8);
+  return <div ref={rootRef} className={`relative ${open && (showingResults || canUseTypedAddress) ? "z-50" : ""}`}>
     <label htmlFor={id} className="text-sm font-semibold">{label}</label>
-    <div role="search" className={`mt-1 flex items-center gap-2 rounded-lg border border-[#BED8D4] bg-white px-3 py-1 focus-within:border-[#2081C3] ${showingResults ? "rounded-b-none" : ""}`}>
+    <div role="search" className={`relative z-10 mt-1 flex items-center gap-2 rounded-lg border border-[#BED8D4] bg-white px-3 py-1 focus-within:border-[#2081C3] ${open && (showingResults || canUseTypedAddress) ? "rounded-b-none" : ""}`}>
       <Icon name="location" size={19} />
       <input
         ref={inputRef}
@@ -237,15 +238,16 @@ export default function AddressLookup({ id, label, placeholder, initialValue = "
         autoComplete="off"
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={showingResults}
-        aria-controls={`${id}-suggestions`}
+        aria-expanded={showingResults || (open && canUseTypedAddress)}
+        aria-controls={`${id}-suggestions-popup`}
         aria-activedescendant={showingResults && activeIndex >= 0 ? `${id}-suggestion-${activeIndex}` : undefined}
       />
       {busy && <span role="status" aria-label="Loading address suggestions" className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[#2081C3] border-t-transparent" />}
       {query && <button type="button" onClick={clearAddress} aria-label={`Clear ${label.toLowerCase()}`} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-[#EAF3F2]"><Icon name="x" size={17} /></button>}
     </div>
-    {onUseTypedAddress && query.trim().length >= 8 && <button type="button" onClick={() => onUseTypedAddress(query.trim())} className="mt-2 min-h-10 text-left text-sm font-semibold text-[#08679e] underline underline-offset-2">Use typed street address</button>}
-    {showingResults && <ul id={`${id}-suggestions`} role="listbox" aria-label={`${label} suggestions`} className="absolute left-0 right-0 top-full z-40 -mt-px max-h-64 overflow-y-auto rounded-b-lg border border-[#BED8D4] bg-white shadow-lg">
+    {open && (showingResults || canUseTypedAddress) && <div id={`${id}-suggestions-popup`} className="absolute left-0 right-0 top-[calc(100%+1px)] z-50 max-h-72 overflow-y-auto rounded-b-lg border border-[#BED8D4] bg-white shadow-lg">
+      {canUseTypedAddress && <button type="button" onClick={() => onUseTypedAddress?.(query.trim())} className="flex min-h-11 w-full items-center gap-2 border-b border-[#BED8D4] bg-[#F7F9F9] px-3 py-2.5 text-left text-sm font-semibold text-[#08679e] hover:bg-[#EAF3F2]">Use typed street address <span className="ml-auto truncate text-xs font-normal text-slate-500">{query.trim()}</span></button>}
+      {showingResults && <ul id={`${id}-suggestions`} role="listbox" aria-label={`${label} suggestions`}>
       {resultGroups.map(group => <li key={group.label} role="presentation">
         <p className="sticky top-0 border-b border-[#BED8D4]/70 bg-[#F7F9F9] px-3 py-2 text-xs font-bold uppercase tracking-wide text-slate-500">{group.label}</p>
         {group.matches.map(result => {
@@ -259,7 +261,8 @@ export default function AddressLookup({ id, label, placeholder, initialValue = "
           </div>;
         })}
       </li>)}
-    </ul>}
+      </ul>}
+    </div>}
     {error && <p role="alert" className="mt-1 text-xs text-red-700">{error}</p>}
   </div>;
 }
