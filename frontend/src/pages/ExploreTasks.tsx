@@ -264,13 +264,24 @@ export default function ExploreTasks({
             ) : (
               <div className="quest-preview-art mt-4" role="img" aria-label="Illustration of a bicycle and laundry basket">
                 <svg viewBox="0 0 320 150" aria-hidden="true">
-                  <circle cx="69" cy="99" r="34" fill="none" stroke="#f8f5e9" strokeWidth="7" />
-                  <circle cx="156" cy="99" r="34" fill="none" stroke="#f8f5e9" strokeWidth="7" />
-                  <path d="m69 99 43-59 44 59H69l25-36h38m-31-27h-19m80 0h19" fill="none" stroke="#2081c3" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
-                  <path d="m211 61 16-12 19 8 17-9 23 16-8 14-18-6-18 10-19-6-12 7-10-11Z" fill="#fff8e8" stroke="#102a3a" strokeWidth="3" strokeLinejoin="round" />
-                  <path d="M218 78h64l-7 49h-49Z" fill="#2081c3" stroke="#102a3a" strokeWidth="3" />
-                  <path d="M230 92c8-8 15-8 23 0s15 8 23 0" fill="none" stroke="#78d5d7" strokeWidth="4" strokeLinecap="round" />
-                  <path d="m38 48 4-9m187 1 6-7" stroke="#fff8e8" strokeWidth="4" strokeLinecap="round" />
+                  <ellipse cx="158" cy="132" rx="130" ry="8" className="quest-art-shadow" />
+                  <g className="quest-art-wheel">
+                    <circle cx="69" cy="97" r="35" />
+                    <circle cx="156" cy="97" r="35" />
+                  </g>
+                  <g className="quest-art-spokes">
+                    <path d="M69 63v68m-34-34h68m53-34v68m-34-34h68" />
+                  </g>
+                  <path className="quest-art-frame" d="m69 97 43-59 44 59H69l25-36h38m-31-27h-19m80 0h19" />
+                  <circle className="quest-art-hub" cx="69" cy="97" r="4" />
+                  <circle className="quest-art-hub" cx="156" cy="97" r="4" />
+                  <path className="quest-art-crank" d="m150 97 10 10m-10-10-7-9" />
+                  <path className="quest-art-clothes quest-art-shirt" d="m207 59 16-12 19 8 17-9 23 16-8 14-18-6-18 10-19-6-12 7-10-11Z" />
+                  <path className="quest-art-clothes quest-art-towel" d="m225 62 17-19 17 18-4 14-21 3Z" />
+                  <path className="quest-art-basket" d="M216 76h67l-8 52h-51Z" />
+                  <path className="quest-art-basket-rim" d="M212 76h75" />
+                  <path className="quest-art-basket-weave" d="m224 89 42 10m-44 6 39 9m-37 5 34 8" />
+                  <path className="quest-art-spark" d="m35 49 5-11m187 1 7-8" />
                 </svg>
               </div>
             )}
