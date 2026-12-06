@@ -63,6 +63,7 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
   const canReturn = canAdvance && reversible.includes(stage);
   const canCorrect = isHelper && !pending && ((active && stage === "picked_up") || (reviewing && stage === "delivered"));
   const current = finished ? 9 : awaitingPayment ? 7 : reviewing ? 6 : index;
+  const compactPhase = finished || awaitingPayment ? 3 : reviewing ? 2 : index > 0 ? 1 : 0;
   const statusHeading = quest.status === "disputed" ? "Delivery disputed" : quest.status === "cancelled" ? "Delivery cancelled" : finished ? "Quest completed" : awaitingPayment ? "Awaiting external payment" : reviewing ? "Awaiting requester confirmation" : isRequester ? requesterHeadings[index] : labels[index];
   const timeline = [
     ...deliveryStages.map((key, i) => ({ label: labels[i], at: quest.deliveryMilestones?.[key] ?? (i === 0 ? quest.acceptedAt : null) })),
@@ -125,21 +126,33 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
   }
 
   const primaryClass = "min-h-11 w-full rounded-full bg-neutral-950 px-4 py-2 text-sm font-bold text-white hover:bg-neutral-800 disabled:opacity-60 lg:rounded-lg lg:bg-[#465f86] lg:hover:bg-[#354b6d]";
-  return <section className="flex min-h-0 flex-1 flex-col gap-4 text-neutral-950" aria-label="Delivery progress">
-    {isRequester ? <div className="grid gap-2">
-      <p className="text-xs uppercase tracking-wide text-neutral-500">Delivery status</p>
-      <h1 className="text-2xl font-semibold leading-tight" aria-live="polite">{statusHeading}</h1>
+  return <section className="active-delivery-progress flex min-h-0 flex-1 flex-col gap-4 text-neutral-950" aria-label="Delivery progress">
+    {isRequester ? <div className="active-delivery-heading active-delivery-requester-heading grid gap-2">
+      <p className="text-xs uppercase tracking-wide text-neutral-500">{quest.category}</p>
+      <div className="flex items-start justify-between gap-4">
+        <h1 className="min-w-0 text-xl font-semibold leading-tight [overflow-wrap:anywhere]">{quest.title}</h1>
+        <span className="shrink-0 text-xl font-semibold text-[#5688c2]">${quest.reward}</span>
+      </div>
+      <span className="w-fit rounded-full bg-[#e9efff] px-2.5 py-1 text-xs font-semibold text-[#365d9a]" aria-live="polite">{statusHeading}</span>
+      {quest.end && <p className="text-sm text-neutral-600">Due {new Date(quest.end).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
       {active && route && <p className="text-sm text-neutral-600">Estimated arrival at {index >= 3 ? "drop-off" : "pickup"} in about {route.duration}</p>}
-    </div> : <div className="grid gap-3">
+    </div> : <div className="active-delivery-heading active-delivery-helper-heading grid gap-3">
       <div className="flex items-center justify-between gap-3 lg:justify-start">
         <span className="rounded-full bg-[#e9efff] px-2 py-0.5 text-xs font-semibold text-[#365d9a] lg:hidden">{statusLabel}</span>
         <p className="text-xs text-neutral-600">Step {index + 1} of {deliveryStages.length}</p>
       </div>
+      <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">{quest.category}</p>
       <div className="flex items-start justify-between gap-4">
-        <h1 className="min-w-0 text-xl font-semibold leading-tight [overflow-wrap:anywhere]" aria-live="polite">{active && stage === "accepted" ? "Head to pickup" : statusHeading}</h1>
+        <h1 className="min-w-0 text-xl font-semibold leading-tight [overflow-wrap:anywhere]">{quest.title}</h1>
         <span className="shrink-0 text-xl font-semibold">${quest.reward}</span>
       </div>
-      <div aria-hidden="true" className="grid grid-cols-6 gap-1 lg:gap-0">{deliveryStages.map((key, i) => <span key={key} className={`h-1 rounded-full lg:rounded-none lg:first:rounded-l-full lg:last:rounded-r-full ${i <= index ? "bg-[#465f86]" : "bg-[#cbd2de]"}`} />)}</div>
+      <p className="text-sm font-medium text-neutral-600" aria-live="polite">{active && stage === "accepted" ? "Head to pickup" : statusHeading}</p>
+      {quest.end && <p className="text-sm text-neutral-600">Due {new Date(quest.end).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
+      <div className="active-delivery-compact-progress md:hidden" aria-label={`Quest progress: ${["Accepted", "Working", "Review", "Payment"][compactPhase]}`}>
+        <div aria-hidden="true" className="grid grid-cols-4 gap-1">{[0, 1, 2, 3].map(phase => <span key={phase} className={`h-1 rounded-full ${phase <= compactPhase ? "bg-[#5688c2]" : "bg-[#e2e4e7]"}`} />)}</div>
+        <div className="mt-1 grid grid-cols-4 text-[11px] text-neutral-500"><span className={compactPhase === 0 ? "font-semibold text-neutral-900" : ""}>Accepted</span><span className={compactPhase === 1 ? "font-semibold text-neutral-900" : ""}>Working</span><span className={compactPhase === 2 ? "font-semibold text-neutral-900" : ""}>Review</span><span className={compactPhase === 3 ? "font-semibold text-neutral-900" : ""}>Payment</span></div>
+      </div>
+      <div aria-label={`Delivery step ${index + 1} of ${deliveryStages.length}: ${labels[index]}`} className="active-delivery-stepbar hidden grid-cols-6 gap-1 lg:gap-0">{deliveryStages.map((key, i) => <span key={key} className={`h-1 rounded-full lg:rounded-none lg:first:rounded-l-full lg:last:rounded-r-full ${i <= index ? "bg-[#5688c2]" : "bg-[#e2e4e7]"}`} />)}</div>
       {active && <div className="grid gap-3 rounded-xl border border-neutral-200 bg-white p-3.5 lg:rounded-lg lg:p-3">
         <p className="text-xs uppercase tracking-wide text-neutral-500 lg:normal-case lg:tracking-normal">{index >= 3 ? "Drop-off location" : "Pickup location"}</p>
         <div className="flex items-start gap-2.5">
@@ -153,22 +166,21 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
           <span className="flex items-center gap-2 font-semibold lg:font-normal lg:text-neutral-600"><span className="lg:hidden"><Icon name={route.mode === "Walking" ? "walk" : route.mode === "Cycling" ? "bike" : "car"} size={15} /></span>{route.distance} · {route.duration}</span>
           <span className="text-xs text-neutral-500 lg:hidden">{route.mode}</span>
         </div>}
-        {index < 3 && <p className="text-xs text-neutral-600">Drop-off location unlocks after pickup.</p>}
       </div>}
     </div>}
     {contact}
     {!isRequester && details}
     {(() => {
-      const milestones = <ol className="grid gap-3 pb-1 text-sm">
+      const milestones = <ol className="active-delivery-milestones grid gap-3 pb-1 text-sm">
         {timeline.map(({ label, at }, i) => <li key={label} aria-current={i === current ? "step" : undefined} className={`flex items-center gap-2 ${i === current ? "font-bold text-[#08679e]" : i < current ? "text-slate-700" : "text-slate-500"}`}>
           <span className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border text-[10px] ${i < current ? "border-emerald-700 text-emerald-700" : i === current ? "border-[#4b68a0] bg-[#4b68a0] text-white" : "border-neutral-300 bg-neutral-100"}`} aria-label={i < current ? "Finished" : i === current ? "Current" : "Upcoming"}>{i < current ? "✓" : i === current ? "•" : ""}</span>
           <span>{label}</span>
           {at && i <= current && <time dateTime={at} className="ml-auto shrink-0 text-xs font-normal text-slate-500">{new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>}
         </li>)}
       </ol>;
-      return isRequester ? <section className="border-t border-neutral-200 pt-4" aria-label="Quest progress">
+      return isRequester ? <section className="active-quest-timeline border-t border-neutral-200 pt-4" aria-label="Quest progress">
         <h2 className="mb-3 text-sm font-semibold">Quest progress</h2>{milestones}
-      </section> : <details className="group border-t border-neutral-200">
+      </section> : <details className="active-quest-timeline group border-t border-neutral-200">
         <summary className="flex cursor-pointer list-none items-center justify-between py-3 text-sm font-semibold">Delivery progress <span className="rotate-90 group-open:-rotate-90"><Icon name="chevron" size={15} /></span></summary>
         {milestones}
       </details>;

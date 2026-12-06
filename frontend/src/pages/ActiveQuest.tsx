@@ -203,6 +203,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   const questStatus = selectedRequest.status ?? "open";
   const isDelivery = selectedRequest.category === "Delivery";
   const showDeliveryView = isDelivery && Boolean(selectedRequest.deliveryStage);
+  const lifecyclePhase = questStatus === "completed" || questStatus === "payment_sent" || questStatus === "awaiting_payment" ? 3 : questStatus === "pending_review" ? 2 : questStatus === "in_progress" ? 1 : 0;
   const deliveryStep = selectedRequest.deliveryStage ? deliveryStages.indexOf(selectedRequest.deliveryStage) : -1;
   const canCancelDelivery = isDelivery && questStatus === "in_progress" && deliveryStep >= 0 && deliveryStep < 3;
   const canReportDelivery = isDelivery && ["in_progress", "pending_review", "awaiting_payment", "payment_sent"].includes(questStatus);
@@ -1108,7 +1109,8 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     } catch (reason) { setWorkflowError(reason instanceof Error ? reason.message : "Could not extend this quest."); }
     finally { setWorkflowBusy(false); }
   }
-  const questDetails = <details className={showDeliveryView ? "group border-t border-neutral-200" : "mt-5 rounded-xl border border-[#BED8D4] bg-white p-3"}>
+  const questImages = [...new Set([selectedRequest.imageUrl, ...(selectedRequest.imageUrls ?? [])].filter((image): image is string => Boolean(image)))];
+  const questDetails = <details className={showDeliveryView ? "active-quest-disclosure group border-t border-neutral-200" : "active-quest-disclosure mt-5 rounded-xl border border-[#BED8D4] bg-white p-3"}>
               <summary className={showDeliveryView ? "flex cursor-pointer list-none items-center justify-between gap-4 py-3 text-sm font-semibold" : "cursor-pointer text-sm font-bold"}>
         <span>{showDeliveryView ? selectedRequest.title : "Quest details"}
           {showDeliveryView && <span className="mt-1 block text-xs font-normal text-neutral-500">Instructions{isRequester ? ", locations" : ""}{selectedRequest.imageUrl ? " and photos" : ""}</span>}
@@ -1131,7 +1133,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
               <section className="mt-5 grid gap-3">
                 <p className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-6">{selectedRequest.description}</p>
                 <p className="text-sm"><span className="font-semibold">Category:</span> {selectedRequest.category}</p>
-                {selectedRequest.imageUrl && <figure><img src={selectedRequest.imageUrl} alt={`Photo attached to ${selectedRequest.title}`} className="max-h-72 rounded-lg object-contain" /><figcaption className="mt-1 text-xs text-slate-500">Quest attachment</figcaption></figure>}
+                {questImages.length > 0 && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{questImages.map((image, index) => <img key={image} src={image} alt={`Quest photo ${index + 1} of ${questImages.length}`} className="aspect-[4/3] w-full rounded-lg object-cover" loading="lazy" />)}</div>}
               </section>
               </details>;
   const participantContact = otherKerb && <section className={showDeliveryView ? "flex items-center justify-between gap-3 border-t border-neutral-200 pt-3.5" : "mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#BED8D4] bg-white p-4"}>
@@ -1139,7 +1141,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
         <Avatar initials={(otherUser?.name ?? otherKerb).slice(0, 1).toUpperCase()} />
         <div className="min-w-0">
           {onViewUser ? <button type="button" onClick={() => onViewUser(otherKerb)} className="block max-w-full truncate text-left font-semibold hover:underline">{otherUser?.name ?? otherKerb}</button> : <p className="truncate font-semibold">{otherUser?.name ?? otherKerb}</p>}
-          <p className="text-xs text-neutral-600">{isRequester ? (isDelivery ? "Deliverer" : "Completer") : "Quest requester"}{otherUser?.rating != null ? ` · ★ ${otherUser.rating.toFixed(1)}` : ""}{isRequester && otherUser ? ` · ${otherUser.completedQuests} completed quests` : ""}</p>
+          <p className="text-xs text-neutral-600">{isRequester ? (isDelivery ? "Deliverer" : "Completer") : "Quest requester"}{otherUser?.rating != null && otherUser.reviewCount > 0 ? ` · ★ ${otherUser.rating.toFixed(1)} · ${otherUser.reviewCount} ${otherUser.reviewCount === 1 ? "review" : "reviews"}` : " · No reviews yet"}{isRequester && otherUser ? ` · ${otherUser.completedQuests} completed quests` : ""}</p>
         </div>
       </div>
       {(isRequester || isHelper) && onMessage && <button type="button" aria-label="Message participant" onClick={onMessage} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-neutral-200 hover:bg-neutral-100"><Icon name="chat" size={17} /></button>}
@@ -1148,8 +1150,8 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   return (
 
 
-        <main className="active-quest-shell isolate min-h-dvh bg-white lg:grid lg:h-[calc(100dvh-64px)] lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-x-3 lg:p-3">
-          <header className="relative z-[600] flex min-h-12 items-center justify-between gap-2 border-b border-neutral-200 px-4 text-neutral-950 lg:col-start-1 lg:row-start-1 lg:px-3">
+        <main className="active-quest-shell isolate min-h-dvh bg-white lg:grid lg:h-[calc(100dvh-64px)] lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-x-3 lg:p-3">
+          <header className="active-quest-header relative z-[600] flex min-h-12 items-center justify-between gap-2 border-b border-neutral-200 px-4 text-neutral-950 lg:col-start-1 lg:row-start-1 lg:border lg:border-b-0 lg:rounded-t-xl lg:bg-white lg:px-4">
             <button type="button" onClick={onBack} className="flex min-h-10 items-center gap-2 text-sm font-semibold hover:underline"><Icon name="arrow" size={16} /> {showDeliveryView && isRequester ? "Track your quest" : "Quest details"}</button>
             <div className="flex items-center gap-1">
               {(isHelper || (isRequester && !showDeliveryView)) && otherKerb && onMessage && <button type="button" aria-label="Open quest chat" onClick={onMessage} className="grid h-10 w-10 place-items-center rounded-md hover:bg-neutral-100 lg:hidden"><Icon name="chat" size={17} /></button>}
@@ -1334,7 +1336,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
 
 
-          <div className="quest-details-sheet mx-auto min-w-0 max-w-4xl px-4 pb-3 pt-4 lg:col-start-1 lg:row-start-2 lg:mx-0 lg:min-h-0 lg:max-w-none lg:overflow-y-auto lg:overscroll-contain lg:px-3" aria-label="Request details" data-sheet-state={sheetState}>
+          <div className="quest-details-sheet mx-auto min-w-0 max-w-4xl px-4 pb-3 pt-4 lg:col-start-1 lg:row-start-1 lg:mx-0 lg:mt-12 lg:min-h-0 lg:max-w-none lg:overflow-y-auto lg:overscroll-contain lg:border lg:border-t-0 lg:border-neutral-200 lg:rounded-b-xl lg:bg-white lg:px-4" aria-label="Request details" data-sheet-state={sheetState}>
 
             <button type="button" className="quest-sheet-handle lg:hidden" aria-label={sheetState === "expanded" ? "Collapse quest details" : sheetState === "default" ? "Expand quest details" : "Open quest details"} aria-expanded={sheetState === "expanded"} onPointerDown={event => { sheetDragMoved.current = false; sheetDragStart.current = event.clientY; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={event => { if (sheetDragStart.current == null) return; const delta = event.clientY - sheetDragStart.current; sheetDragStart.current = null; if (Math.abs(delta) > 28) { sheetDragMoved.current = true; setSheetState(delta < 0 ? "expanded" : "collapsed"); } }} onClick={event => { if (sheetDragMoved.current) { event.preventDefault(); sheetDragMoved.current = false; return; } setSheetState(state => state === "collapsed" ? "default" : state === "default" ? "expanded" : "default"); }}><span aria-hidden="true" /></button>
 
@@ -1349,6 +1351,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
 
                   <div className="min-w-0">
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{selectedRequest.category}</p>
                     <h1 className="[overflow-wrap:anywhere] text-xl font-extrabold">{selectedRequest.title}</h1>
                     <p className="mt-1 text-sm text-slate-500">
                       Posted by{" "}
@@ -1368,29 +1371,38 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
                 <div className="grid justify-items-end gap-1.5 text-right">
                   <p className="whitespace-nowrap text-xl font-semibold">${selectedRequest.reward}</p>
-                  <p className="rounded-lg bg-[var(--sq-surface-selected)] px-2.5 py-1 text-xs font-semibold capitalize text-[var(--sq-text)]">
+                  <p className="rounded-full bg-[var(--sq-surface-selected)] px-2.5 py-1 text-xs font-semibold capitalize text-[var(--sq-text)]">
                     {selectedRequest.expired && questStatus === "open" ? "expired" : questStatus.replaceAll("_", " ")}
                   </p>
                 </div>
-                <div className="col-span-2 grid gap-2 text-sm">
+                <div className="quest-standard-details col-span-2 grid gap-2 text-sm">
                   {selectedRequest.description?.trim() && selectedRequest.description.trim() !== selectedRequest.title?.trim() && (
                     <p className="whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed">{selectedRequest.description}</p>
                   )}
                   {selectedRequest.end && <p className="text-slate-600"><span className="font-semibold">Deadline:</span> <time dateTime={selectedRequest.end}>{new Date(selectedRequest.end).toLocaleString()}</time></p>}
                   {selectedRequest.imageUrl && <img src={selectedRequest.imageUrl} alt="Quest reference photo" className="max-h-48 max-w-full rounded-lg object-contain" />}
                 </div>
-                {(!isDelivery || !selectedRequest.deliveryStage) && <div className="col-span-2 grid gap-2 rounded-xl border border-neutral-200 p-3 text-sm">
+                {(!isDelivery || !selectedRequest.deliveryStage) && <div className="quest-location-summary col-span-2 grid gap-2 rounded-xl border border-neutral-200 p-3 text-sm">
                   <p className="min-w-0 break-words"><span className="font-bold text-slate-600">{isDelivery || (selectedRequest.dropoff && selectedRequest.dropoff !== selectedRequest.pickup) ? "Pickup:" : "Location:"}</span> {selectedRequest.pickup || selectedRequest.location || "Location shown on the map"}</p>
                   {(isDelivery || (selectedRequest.dropoff && selectedRequest.dropoff !== (selectedRequest.pickup || selectedRequest.location))) && <p className="min-w-0 break-words"><span className="font-bold text-slate-600">Drop-off:</span> {selectedRequest.dropoff || deliveryPreviewText(selectedRequest.deliveryPreview)}</p>}
                 </div>}
+
+                {!["open", "cancelled", "disputed", "expired"].includes(questStatus) && <section className="active-quest-lifecycle col-span-2 border-t border-neutral-200 pt-4" aria-label="Quest progress">
+                  <h2 className="mb-3 text-sm font-semibold">Quest progress</h2>
+                  <ol className="grid grid-cols-4 gap-2 text-xs sm:text-sm">
+                    {["Accepted", "Working", "Review", "Payment"].map((label, index) => <li key={label} aria-current={index === lifecyclePhase ? "step" : undefined} className={`active-quest-lifecycle-step ${index === lifecyclePhase ? "is-current" : index < lifecyclePhase ? "is-complete" : "is-upcoming"}`}>
+                      <span aria-hidden="true" className="active-quest-lifecycle-dot">{index < lifecyclePhase ? "✓" : index + 1}</span><span>{label}</span>
+                    </li>)}
+                  </ol>
+                </section>}
 
 
                 {stageError && !actionBusy && <p role="alert" className="mr-2 text-sm text-red-700">{stageError}</p>}
                 {isRequester && (questStatus === "open" || (isExpiredQuest && graceRemainingMs > 0)) && <div ref={manageMenuRef} className="relative"><button type="button" aria-label="Quest management" aria-expanded={manageMenuOpen} onClick={() => setManageMenuOpen(open => !open)} className="grid h-10 w-10 place-items-center rounded-md border border-[#BED8D4] text-xl font-bold hover:bg-[#E5F1F3]">⋯</button>{manageMenuOpen && <div className="absolute right-0 top-11 z-20 min-w-40 rounded-lg border border-[#BED8D4] bg-white p-1 shadow-lg">{isExpiredQuest ? <><button type="button" onClick={() => { setManageMenuOpen(false); setWorkflowError(""); setExtendDeadlineOpen(true); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Extend deadline</button><button type="button" onClick={() => { setManageMenuOpen(false); onEdit?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Repost quest</button></> : <button type="button" onClick={() => { setManageMenuOpen(false); onEdit?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Edit quest</button>}<button type="button" onClick={() => { setManageMenuOpen(false); onDelete?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold text-red-700 hover:bg-red-50">Delete quest</button></div>}</div>}
                 {!isRequester && !isHelper && questStatus === "open" && !selectedRequest.expired && <div className="col-span-2 grid gap-2"><button type="button" disabled={activeAcceptedQuestCount >= 3} onClick={() => onAccept?.()} className="min-h-11 rounded-full bg-neutral-950 px-5 py-2 text-sm font-bold text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-slate-400 lg:rounded-lg lg:bg-[#465f86] lg:disabled:bg-slate-400">{activeAcceptedQuestCount >= 3 ? "Quest limit reached (3/3)" : "Accept quest"}</button>{activeAcceptedQuestCount >= 3 && <p role="status" className="text-sm text-slate-600">You can have up to 3 active accepted quests. Finish or resolve one before accepting another.</p>}</div>}
-                {!isDelivery && (isRequester || isHelper) && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <div className="col-span-2 flex flex-col gap-2">
+                {!isDelivery && (isRequester || isHelper) && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <div className="active-quest-primary-actions col-span-2 flex flex-col gap-2">
                   {isHelper && questStatus === "in_progress" && stage < 3 && <button type="button" disabled={actionBusy !== null || workflowBusy} onClick={() => { void advanceQuest(); }} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-[#2081C3] px-5 py-3 text-sm font-bold text-white hover:bg-[#176FA9] disabled:opacity-70">
-                    {actionBusy === "progress" ? <span role="status" aria-label="Saving progress" className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> : stage === 1 ? "Mark as In Progress" : "Mark pickup complete"}
+                    {actionBusy === "progress" ? <span role="status" aria-label="Saving progress" className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> : stage === 1 ? "Start quest" : "Mark pickup complete"}
                   </button>}
                   {isRequester && questStatus === "in_progress" && <button type="button" onClick={() => { setWorkflowError(""); setCompletionOpen(true); }} className="inline-flex min-h-12 w-full items-center justify-center rounded-md bg-[#2081C3] px-5 py-3 text-sm font-bold text-white hover:bg-[#176FA9]">Mark as complete</button>}
                   {(isRequester || isHelper) && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <button type="button" disabled={actionBusy !== null} onClick={() => setCancelDialogOpen(true)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md border border-[#BED8D4] px-4 py-3 text-sm font-bold text-slate-600 hover:bg-[#E5F1F3] disabled:opacity-70">

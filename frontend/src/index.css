@@ -489,6 +489,59 @@ button { touch-action: manipulation; }
   .active-quest-shell .quest-details-sheet .delivery-primary-actions > button { min-height: 48px; border-radius: 999px; }
 }
 
+/* Active quest desktop dashboard and mobile map sheet. */
+@media (min-width: 1024px) {
+  .active-quest-shell > .active-quest-header { grid-column: 1; grid-row: 1; align-self: start; width: 100%; height: 52px; min-height: 52px; border-radius: 14px 14px 0 0; }
+  .active-quest-shell > .quest-details-sheet { grid-column: 1; grid-row: 1; margin-top: 52px; border-top: 0; border-radius: 0 0 14px 14px; padding: 1rem 1rem 1.25rem; background: var(--sq-surface); color: var(--sq-text); }
+  .active-quest-shell > .quest-route-map { grid-column: 2; grid-row: 1; }
+  .active-quest-shell > .quest-details-sheet > section { min-height: 100%; gap: 1.15rem; }
+  .active-quest-shell .quest-sheet-handle { display: none; }
+  .active-quest-shell .quest-details-sheet .delivery-primary-actions { position: sticky; bottom: -1.25rem; z-index: 20; margin: auto -1rem -1.25rem; border-top: 1px solid var(--sq-border); background: var(--sq-surface); padding: .75rem 1rem 1rem; }
+  .active-quest-shell .quest-details-sheet .delivery-primary-actions > button { min-height: 48px; border-radius: 10px; }
+  .active-quest-shell .quest-details-sheet .active-quest-timeline { border-top: 0; padding-top: .1rem; }
+  .active-quest-shell .quest-details-sheet .active-quest-timeline > h2 { display: none; }
+  .active-quest-shell .quest-details-sheet .active-delivery-milestones { gap: .65rem; padding-left: .15rem; }
+  .active-quest-shell .quest-details-sheet .active-delivery-milestones li { position: relative; min-height: 1.55rem; gap: .6rem; }
+  .active-quest-shell .quest-details-sheet .active-delivery-milestones li:not(:last-child)::after { position: absolute; top: 1.1rem; left: .45rem; height: .95rem; border-left: 2px solid var(--sq-border); content: ""; }
+  .active-quest-shell .quest-details-sheet .active-delivery-milestones li > span:first-child { width: 1.15rem; height: 1.15rem; border-radius: 50%; }
+  .active-quest-shell .quest-details-sheet .active-delivery-heading { gap: .65rem; }
+  .active-quest-shell .quest-details-sheet .active-delivery-stepbar { display: none; }
+  .active-quest-shell .quest-details-sheet .quest-standard-details { padding-top: .5rem; }
+  .active-quest-shell .quest-details-sheet .quest-location-summary { background: var(--sq-surface-soft); border-color: var(--sq-border); }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle { border-top: 0; padding-top: .1rem; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle > h2 { display: none; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle > ol { display: grid; grid-template-columns: 1fr; gap: .7rem; padding-left: .15rem; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-step { position: relative; display: flex; min-height: 1.8rem; align-items: center; gap: .65rem; font-size: .88rem; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-step:not(:last-child)::after { position: absolute; top: 1.35rem; left: .48rem; height: 1rem; border-left: 2px solid var(--sq-border); content: ""; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-dot { display: grid; width: 1.2rem; height: 1.2rem; flex: 0 0 auto; place-items: center; border: 2px solid currentColor; border-radius: 50%; background: var(--sq-surface); font-size: .65rem; }
+  .active-quest-shell .quest-details-sheet .is-complete { color: #16804a; }
+  .active-quest-shell .quest-details-sheet .is-current { color: var(--sq-link); font-weight: 700; }
+  .active-quest-shell .quest-details-sheet .is-upcoming { color: var(--sq-text-muted); }
+  .active-quest-shell .quest-details-sheet .active-quest-primary-actions { position: sticky; bottom: -1.25rem; z-index: 20; margin: auto -1rem -1.25rem; border-top: 1px solid var(--sq-border); background: var(--sq-surface); padding: .75rem 1rem 1rem; }
+  .active-quest-shell .quest-details-sheet .active-quest-primary-actions > button:first-child { min-height: 48px; border-radius: 10px; }
+  .active-quest-shell .quest-details-sheet .active-quest-disclosure > summary { list-style: none; }
+  .active-quest-shell .quest-details-sheet .active-quest-disclosure > summary::-webkit-details-marker { display: none; }
+}
+
+@media (max-width: 1023px) {
+  .active-quest-shell .quest-details-sheet .active-delivery-compact-progress { display: block; }
+  .active-quest-shell .quest-details-sheet .active-quest-timeline { display: none; }
+  .active-quest-shell .quest-details-sheet .active-delivery-helper-heading > div:first-child { display: none; }
+  .active-quest-shell .quest-details-sheet .active-delivery-progress { gap: .9rem; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle > h2 { margin-bottom: .55rem; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle > ol { gap: .3rem; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-step { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: .25rem; color: var(--sq-text-muted); }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-step::before { width: 100%; height: 4px; border-radius: 999px; background: var(--sq-border); content: ""; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-step.is-complete::before,
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-step.is-current::before { background: #5688c2; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-step > span:last-child { white-space: nowrap; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-dot { display: none; }
+  .active-quest-shell .quest-details-sheet .active-quest-lifecycle-step.is-current { color: var(--sq-text); font-weight: 700; }
+  .active-quest-shell .quest-details-sheet .active-quest-primary-actions { position: fixed; right: 0; bottom: env(safe-area-inset-bottom); left: 0; z-index: 600; margin: 0; border-top: 1px solid var(--sq-border); background: var(--sq-surface); padding: .55rem 1rem .65rem; box-shadow: 0 -4px 14px rgb(16 42 58 / 8%); }
+  .active-quest-shell .quest-details-sheet .active-quest-primary-actions > button:first-child { min-height: 48px; border-radius: 999px; }
+  .active-quest-shell .quest-details-sheet .active-quest-disclosure > summary { min-height: 44px; }
+}
+
 @media (max-width: 640px) {
   .chat-popover { z-index: 1100; inset: 0; width: 100%; height: 100dvh; max-height: none; border: 0; border-radius: 0; padding-bottom: env(safe-area-inset-bottom); transform-origin: center bottom; }
   .chat-popover > header { flex: 0 0 auto; min-height: calc(56px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); background: var(--sq-surface); color: var(--sq-text); }
