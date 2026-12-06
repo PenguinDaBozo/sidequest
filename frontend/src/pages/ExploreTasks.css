@@ -117,6 +117,25 @@
 .quest-art-basket-rim { fill: none; stroke: #102a3a; stroke-width: 5; stroke-linecap: round; }
 .quest-art-basket-weave { fill: none; stroke: #70dce1; stroke-width: 3.5; stroke-linecap: round; opacity: .95; }
 .quest-art-spark { fill: none; stroke: #fff; stroke-width: 4; stroke-linecap: round; }
+.quest-preview-art--detail { height: clamp(190px, 34vw, 250px); border-radius: 12px; background: #dceceb; }
+.quest-preview-art--detail svg { width: min(100%, 500px); }
+.quest-art-disc { fill: #c8dfdc; }
+.quest-art-key { fill: none; stroke: #477f7e; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; }
+.quest-art-key circle:first-child { stroke-width: 12; }
+.quest-art-key circle:nth-child(2) { stroke: #c8dfdc; stroke-width: 7; }
+.quest-art-chain { fill: none; stroke: #477f7e; stroke-width: 12; stroke-linecap: round; stroke-linejoin: round; }
+.quest-art-chain-detail { stroke: #dceceb; stroke-width: 5; }
+.quest-art-gem { fill: #e5ad59; stroke: #477f7e; stroke-width: 3; }
+.quest-art-bag { fill: none; stroke: #477f7e; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; }
+.quest-art-bag-detail { stroke: #dceceb; stroke-width: 5; }
+.quest-art-box { fill: #d4a668; stroke: #79583d; stroke-width: 6; stroke-linejoin: round; }
+.quest-art-box-detail { fill: none; stroke: #f3dfbf; stroke-width: 5; }
+.quest-art-device { fill: #477f7e; stroke: #203c42; stroke-width: 7; stroke-linejoin: round; }
+.quest-art-device-detail { fill: none; stroke: #dceceb; stroke-width: 5; stroke-linecap: round; }
+.quest-art-book { fill: #f2efe4; stroke: #477f7e; stroke-width: 7; stroke-linejoin: round; }
+.quest-art-book-detail { fill: none; stroke: #9abbb7; stroke-width: 4; stroke-linecap: round; }
+.quest-art-generic { fill: #e8bd68; stroke: #477f7e; stroke-width: 7; stroke-linejoin: round; }
+.quest-art-generic circle { fill: #dceceb; stroke: #477f7e; stroke-width: 5; }
 html[data-theme="dark"] .quest-preview-art { background: #173845; }
 html[data-theme="dark"] .quest-art-wheel circle { fill: #f8f5e9; stroke: #d8f1ed; }
 html[data-theme="dark"] .quest-art-spokes { stroke: #d8f1ed; opacity: .7; }
@@ -124,6 +143,27 @@ html[data-theme="dark"] .quest-art-frame { stroke: #55c8ef; }
 html[data-theme="dark"] .quest-art-basket { fill: #168ec0; stroke: #071b26; }
 html[data-theme="dark"] .quest-art-basket-weave { stroke: #a1eff0; }
 html[data-theme="dark"] .quest-art-shadow { fill: #061821; opacity: .55; }
+html[data-theme="dark"] .quest-preview-art--detail { background: #183944; }
+html[data-theme="dark"] .quest-art-disc { fill: #234a53; }
+html[data-theme="dark"] .quest-art-key,
+html[data-theme="dark"] .quest-art-chain,
+html[data-theme="dark"] .quest-art-bag,
+html[data-theme="dark"] .quest-art-device,
+html[data-theme="dark"] .quest-art-book { stroke: #76cfd0; }
+html[data-theme="dark"] .quest-art-key circle:nth-child(2),
+html[data-theme="dark"] .quest-art-chain-detail,
+html[data-theme="dark"] .quest-art-bag-detail,
+html[data-theme="dark"] .quest-art-device-detail { stroke: #d9f3ef; }
+html[data-theme="dark"] .quest-art-gem { fill: #f1bc5f; stroke: #76cfd0; }
+html[data-theme="dark"] .quest-art-box { fill: #c89554; stroke: #f0d3a0; }
+html[data-theme="dark"] .quest-art-box-detail { stroke: #fff0cf; }
+html[data-theme="dark"] .quest-art-book-detail { stroke: #78b7b5; }
+html[data-theme="dark"] .quest-art-generic { fill: #f1bc5f; stroke: #76cfd0; }
+html[data-theme="dark"] .quest-art-generic circle { fill: #d9f3ef; stroke: #76cfd0; }
+html[data-theme="dark"] .map-quest-detail-overlay > section { background: var(--sq-surface); color: var(--sq-text); }
+html[data-theme="dark"] .map-quest-detail-overlay > section :is(.text-slate-900, .text-slate-700) { color: var(--sq-text); }
+html[data-theme="dark"] .map-quest-detail-overlay > section .bg-slate-50 { background: var(--sq-surface-soft); }
+html[data-theme="dark"] .map-quest-detail-overlay > section > div:last-child { background: var(--sq-surface); }
 
 @media (max-width: 640px) {
   .map-quest-previews {
