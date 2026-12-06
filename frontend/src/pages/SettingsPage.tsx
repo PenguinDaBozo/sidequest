@@ -3,10 +3,9 @@ import WalletPage from "./WalletPage";
 import { apiFetch } from "../api";
 import { categories } from "../data/requests";
 import Icon, { type IconName } from "../components/Icon";
+import { accentOptions, applyAccent, type AccentId, type ThemeMode } from "../data/appearance";
 
 type SettingsTab = "account" | "appearance" | "personalization" | "notifications" | "maps" | "privacy" | "support" | "payment";
-type ThemeMode = "light" | "dark" | "system";
-type AccentId = "default" | "crimson" | "ocean" | "purple" | "forest" | "sunset" | "graphite";
 const sections: { id: SettingsTab; label: string; description: string; icon: IconName }[] = [
   { id: "account", label: "Account", description: "Your verified account and profile", icon: "user" },
   { id: "appearance", label: "Appearance", description: "Theme, color, and layout", icon: "sun" },
@@ -16,15 +15,6 @@ const sections: { id: SettingsTab; label: string; description: string; icon: Ico
   { id: "privacy", label: "Privacy & Safety", description: "Profile discovery and recommendations", icon: "settings" },
   { id: "support", label: "Help & Support", description: "Get help with SideQuest", icon: "chat" },
   { id: "payment", label: "Payment", description: "Payment method and instructions", icon: "wallet" },
-];
-const accentOptions: { id: AccentId; label: string; color: string; hover: string; link: string; focus: string }[] = [
-  { id: "default", label: "SideQuest default", color: "#08679e", hover: "#075785", link: "#08679e", focus: "#2081c3" },
-  { id: "crimson", label: "MIT crimson", color: "#a31f34", hover: "#85192a", link: "#921b2f", focus: "#c64f62" },
-  { id: "ocean", label: "Ocean blue", color: "#087da6", hover: "#066686", link: "#087da6", focus: "#39a3c5" },
-  { id: "purple", label: "Purple", color: "#7046a5", hover: "#5a3789", link: "#654091", focus: "#9d7ad1" },
-  { id: "forest", label: "Forest green", color: "#39734c", hover: "#2d5c3c", link: "#316641", focus: "#70ad7f" },
-  { id: "sunset", label: "Sunset orange", color: "#bd5b31", hover: "#994522", link: "#a34b29", focus: "#dd8158" },
-  { id: "graphite", label: "Graphite", color: "#48545e", hover: "#37414a", link: "#3d4852", focus: "#7a8792" },
 ];
 const defaultDiscovery = {
   interests: [] as string[], campusRegion: null as string | null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true,
@@ -49,16 +39,6 @@ const sortChoices = [["recommended", "Recommended"], ["newest", "Newest first"],
 function readLocal<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try { const saved = localStorage.getItem(key); return allowed.includes(saved as T) ? saved as T : fallback; } catch { return fallback; }
 }
-function setAccentTokens(id: AccentId) {
-  const option = accentOptions.find(item => item.id === id) ?? accentOptions[0];
-  const style = document.documentElement.style;
-  style.setProperty("--sq-brand", option.color);
-  style.setProperty("--sq-brand-hover", option.hover);
-  style.setProperty("--sq-link", option.link);
-  style.setProperty("--sq-focus", option.focus);
-  style.setProperty("--sq-surface-selected", option.color + "1A");
-}
-
 type Props = { initialTab?: SettingsTab; onSignOut?: () => void };
 export default function SettingsPage({ initialTab, onSignOut }: Props) {
   const [tab, setTab] = useState<SettingsTab>(initialTab ?? "account");
@@ -89,9 +69,7 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
   }, [themeMode]);
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.colorTheme = accent === "purple" ? "lavender" : accent === "forest" ? "forest" : accent === "sunset" ? "sunset" : "ocean";
-    root.dataset.accent = accent;
-    setAccentTokens(accent);
+    applyAccent(root, accent);
     try { localStorage.setItem("sidequest-accent", accent); } catch { /* Color applies in this session. */ }
   }, [accent]);
   useEffect(() => {

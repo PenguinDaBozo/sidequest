@@ -25,6 +25,7 @@ import type { Request } from "./data/requests";
 import { deliveryFields, type DeliveryFields } from "./data/requests";
 import { useAuth } from "./AuthContext";
 import { broadcastAuthLogout } from "./authSession";
+import { applyStoredAppearance } from "./data/appearance";
 
 type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq" | "terms" | "privacy";
 type UserSuggestion = { kerb: string; name: string; pfp?: string | null; rating: number | null };
@@ -67,6 +68,19 @@ function isProtectedAppPath() {
 }
 
 export default function App() {
+  useEffect(() => {
+    applyStoredAppearance();
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const applySystemTheme = () => {
+      try {
+        if (localStorage.getItem("sidequest-theme-mode") === "system") {
+          document.documentElement.dataset.theme = media.matches ? "dark" : "light";
+        }
+      } catch { /* The current appearance remains applied for this session. */ }
+    };
+    media.addEventListener("change", applySystemTheme);
+    return () => media.removeEventListener("change", applySystemTheme);
+  }, []);
   const [page, setPage] = useState<Page>(pageFromLocation);
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
