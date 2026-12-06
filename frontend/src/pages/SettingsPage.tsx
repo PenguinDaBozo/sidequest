@@ -5,9 +5,8 @@ import { categories } from "../data/requests";
 import Icon, { type IconName } from "../components/Icon";
 import { accentOptions, applyAccent, type AccentId, type ThemeMode } from "../data/appearance";
 
-type SettingsTab = "account" | "appearance" | "personalization" | "notifications" | "maps" | "privacy" | "support" | "payment";
+type SettingsTab = "appearance" | "personalization" | "notifications" | "maps" | "privacy" | "support" | "payment";
 const sections: { id: SettingsTab; label: string; description: string; icon: IconName }[] = [
-  { id: "account", label: "Account", description: "Your verified account and profile", icon: "user" },
   { id: "appearance", label: "Appearance", description: "Theme, color, and layout", icon: "sun" },
   { id: "personalization", label: "Personalization", description: "Quest and people suggestions", icon: "star" },
   { id: "notifications", label: "Notifications", description: "Choose which in-app alerts appear", icon: "bell" },
@@ -41,7 +40,7 @@ function readLocal<T extends string>(key: string, allowed: readonly T[], fallbac
 }
 type Props = { initialTab?: SettingsTab; onSignOut?: () => void };
 export default function SettingsPage({ initialTab, onSignOut }: Props) {
-  const [tab, setTab] = useState<SettingsTab>(initialTab ?? "account");
+  const [tab, setTab] = useState<SettingsTab>(initialTab ?? "appearance");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(() => !initialTab && window.matchMedia("(max-width: 767px)").matches);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => readLocal("sidequest-theme-mode", ["light", "dark", "system"], readLocal("sidequest-theme", ["light", "dark"], "light")));
   const [accent, setAccent] = useState<AccentId>(() => readLocal("sidequest-accent", accentOptions.map(item => item.id), "default"));
@@ -140,11 +139,6 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
           {mobileMenuOpen && <button type="button" onClick={() => onSignOut?.()} className="mt-4 min-h-12 rounded-lg px-3 text-left font-bold text-slate-600 hover:bg-[#EAF3F2] md:hidden">Sign out</button>}
         </nav>}
         {(!mobileMenuOpen || desktop) && <div className="min-w-0">
-          {tab === "account" && <section><h2 className="text-xl font-bold">Account</h2><p className="mt-2 text-sm text-slate-600">Your SideQuest account is linked to your verified MIT Touchstone sign-in.</p><div className="mt-6 grid gap-3 sm:grid-cols-2">
-            <a href="/app?page=profile" className="flex min-h-24 items-center justify-between rounded-lg border border-[#BED8D4] px-4 py-3 font-semibold hover:bg-[#EAF3F2]"><span><span className="block">Edit profile</span><span className="mt-1 block text-sm font-normal text-slate-600">Photo, display name, and bio</span></span><Icon name="chevron" /></a>
-            <button type="button" onClick={() => setTab("payment")} className="flex min-h-24 items-center justify-between rounded-lg border border-[#BED8D4] px-4 py-3 text-left font-semibold hover:bg-[#EAF3F2]"><span><span className="block">Payment preferences</span><span className="mt-1 block text-sm font-normal text-slate-600">Manage your payment method</span></span><Icon name="chevron" /></button>
-          </div></section>}
-
           {tab === "appearance" && <section>
             <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-bold">Appearance</h2><p className="mt-1 text-sm text-slate-600">Changes preview immediately and stay on this device.</p></div><button type="button" onClick={resetAppearance} className="rounded-lg border border-[#BED8D4] px-3 py-2 text-sm font-semibold hover:bg-[#EAF3F2]">Reset to defaults</button></div>
             <fieldset className="mt-6"><legend className="text-sm font-bold">Theme</legend><div className="mt-3 grid grid-cols-3 gap-2">{(["light", "dark", "system"] as ThemeMode[]).map(option => <button key={option} type="button" aria-pressed={themeMode === option} onClick={() => setThemeMode(option)} className={["min-h-11 rounded-lg border px-3 text-sm font-semibold", themeMode === option ? "border-[#08679e] bg-[#08679e] text-white" : "border-[#BED8D4] hover:bg-[#EAF3F2]"].join(" ")}>{option === "system" ? "System default" : option + " mode"}</button>)}</div></fieldset>
