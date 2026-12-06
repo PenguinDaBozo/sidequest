@@ -372,6 +372,11 @@ html[data-accent] button[aria-pressed="true"] {
   border-color: var(--sq-brand);
   color: #ffffff;
 }
+html[data-accent] button[aria-current="page"] {
+  background-color: var(--sq-brand);
+  border-color: var(--sq-brand);
+  color: #ffffff;
+}
 html[data-accent] [class~="peer-checked:bg-[#08679e]"] { background-color: var(--sq-brand); }
 html[data-accent] [class~="peer-checked:text-white"] { color: #fff; }
 
