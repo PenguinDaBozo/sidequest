@@ -12,7 +12,7 @@ type Review = { id?: string; role: string; reviewedUserRole?: string; rating: nu
 type PublicProfile = User & {
   rank: number; postedQuests: number; completedQuests: number; confirmedPayments: number;
   paymentConfirmationRate: number | null; totalConfirmedEarningsCents: number; createdAt: string | null; reviews: Review[];
-  bio?: string; pfp?: string | null;
+  bio?: string; pfp?: string | null; banner?: string | null;
   ratingAsRequester?: number | null; reviewsAsRequester?: number; ratingAsAcceptor?: number | null; reviewsAsAcceptor?: number;
   frequentTags?: { tag: string; count: number }[];
 };
@@ -54,11 +54,14 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   const [editProfileError, setEditProfileError] = useState("");
   const [editProfileSaving, setEditProfileSaving] = useState(false);
   const [profilePictureMenuOpen, setProfilePictureMenuOpen] = useState(false);
+  const [bannerMenuOpen, setBannerMenuOpen] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const bannerInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchAreaRef = useRef<HTMLDivElement>(null);
   const lookupQueryRef = useRef(lookupQuery);
   const profilePictureMenuRef = useDismissible<HTMLDivElement>(profilePictureMenuOpen, () => setProfilePictureMenuOpen(false), "global-popover");
+  const bannerMenuRef = useDismissible<HTMLDivElement>(bannerMenuOpen, () => setBannerMenuOpen(false), "global-popover");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -88,16 +91,16 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     finally { setProfileLoading(false); }
   }
 
-  async function saveOwnProfile(name: string, bio: string, profileImageId: string | null) {
+  async function saveOwnProfile(name: string, bio: string, profileImageId: string | null, profileBannerId?: string | null) {
     setEditProfileSaving(true); setEditProfileError("");
     try {
-      const response = await apiFetch("/api/profile", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, bio, profileImageId }) });
+      const response = await apiFetch("/api/profile", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, bio, profileImageId, ...(profileBannerId !== undefined ? { profileBannerId } : {}) }) });
       const responseText = await response.text();
       let result: { msg?: string } | null = null;
       try { result = JSON.parse(responseText) as { msg?: string }; } catch { /* Use the HTTP status when the server returns a non-JSON error page. */ }
       if (!response.ok) throw new Error(result?.msg ?? `Could not save your profile (HTTP ${response.status}).`);
       onNameChange?.(name);
-      setEditProfileOpen(false); setProfilePictureMenuOpen(false);
+      setEditProfileOpen(false); setProfilePictureMenuOpen(false); setBannerMenuOpen(false);
       if (profile) await openProfile(profile.kerb);
     } catch (reason) { setEditProfileError(reason instanceof Error ? reason.message : "Could not save your profile."); }
     finally { setEditProfileSaving(false); }
@@ -118,6 +121,23 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (file) await uploadProfilePhoto(file);
+  }
+
+  async function uploadProfileBanner(file: File) {
+    if (!profile) return;
+    setEditProfileSaving(true); setEditProfileError("");
+    try {
+      const uploaded = await uploadImage(file, "profile");
+      const currentProfileImageId = profile.pfp?.split("/").pop() ?? null;
+      await saveOwnProfile(profile.name, profile.bio ?? "", currentProfileImageId, uploaded.id);
+    } catch (reason) { setEditProfileError(reason instanceof Error ? reason.message : "Could not upload that banner."); }
+    finally { setEditProfileSaving(false); }
+  }
+
+  async function onProfileBannerSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (file) await uploadProfileBanner(file);
   }
 
   async function submitReviewReport(event: FormEvent<HTMLFormElement>) {
@@ -261,7 +281,18 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     <section className="mx-auto max-w-5xl">
       <button type="button" onClick={() => setProfile(null)} className="mb-5 flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-[#08679e]"><Icon name="arrow" size={17} /> Back to recommendations</button>
       {editProfileError && !editProfileOpen && <p role="alert" className="mb-4 text-sm text-red-700">{editProfileError}</p>}
-      <div className="relative h-36 rounded-xl bg-[#78D5D7] sm:h-48"><span aria-hidden="true" className="absolute left-[12%] top-8 h-16 w-16 rounded-full border-[10px] border-white/25" /><span aria-hidden="true" className="absolute right-[15%] top-6 h-20 w-20 rotate-12 rounded-3xl border-4 border-[#2081C3]/30" />
+      <div className="relative">
+      <div className="relative h-36 rounded-xl bg-[#78D5D7] bg-cover bg-center sm:h-48" style={profile.banner ? { backgroundImage: `url("${profile.banner}")` } : undefined}>
+        {!profile.banner && <><span aria-hidden="true" className="absolute left-[12%] top-8 h-16 w-16 rounded-full border-[10px] border-white/25" /><span aria-hidden="true" className="absolute right-[15%] top-6 h-20 w-20 rotate-12 rounded-3xl border-4 border-[#2081C3]/30" /></>}
+        {isOwnProfile && <div ref={bannerMenuRef} className="absolute right-3 top-3 z-20">
+          <input ref={bannerInputRef} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" className="sr-only" aria-label="Choose profile banner image" onChange={event => void onProfileBannerSelected(event)} />
+          <button type="button" disabled={editProfileSaving} aria-label="Customize profile banner" aria-expanded={bannerMenuOpen} onClick={() => setBannerMenuOpen(open => !open)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/70 bg-white/90 px-3 text-sm font-semibold text-[#102A3A] shadow-sm backdrop-blur-sm hover:bg-white disabled:opacity-60"><Icon name="edit" size={16} />Customize banner</button>
+          {bannerMenuOpen && <div className="absolute right-0 top-11 z-30 w-44 rounded-lg border border-[#BED8D4] bg-white p-1 shadow-lg">
+            <button type="button" onClick={() => { setBannerMenuOpen(false); bannerInputRef.current?.click(); }} className="block w-full rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">{profile.banner ? "Change banner" : "Upload banner"}</button>
+            {profile.banner && <button type="button" disabled={editProfileSaving} onClick={() => { const currentProfileImageId = profile.pfp?.split("/").pop() ?? null; void saveOwnProfile(profile.name, profile.bio ?? "", currentProfileImageId, null); }} className="block w-full rounded-md px-3 py-2 text-left text-sm font-semibold text-slate-600 hover:bg-[#EAF3F2] disabled:opacity-60">Remove banner</button>}
+          </div>}
+        </div>}
+      </div>
         <div ref={profilePictureMenuRef} className="absolute bottom-[-56px] left-0 z-20 rounded-full border-4 border-[#F7F9F9] bg-[#F7F9F9]">
           <Avatar initials={profile.name.slice(0, 1).toUpperCase()} imageUrl={profile.pfp} large />
           {isOwnProfile && <><input ref={photoInputRef} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" className="sr-only" aria-label="Choose profile photo" onChange={event => void onProfilePhotoSelected(event)} /><button type="button" aria-label={profile.pfp ? "Edit profile photo" : "Add profile photo"} title={profile.pfp ? "Edit profile photo" : "Add profile photo"} onClick={() => profile.pfp ? setProfilePictureMenuOpen(value => !value) : photoInputRef.current?.click()} className="absolute bottom-0 right-0 grid h-10 w-10 place-items-center rounded-full border-4 border-[#F7F9F9] bg-[#527F8A] text-white shadow-sm transition hover:bg-[#416C78] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2081C3]"><Icon name={profile.pfp ? "edit" : "plus"} size={18} /></button>{profilePictureMenuOpen && <div className="absolute left-1/2 top-full mt-2 w-44 -translate-x-1/2 rounded-lg border border-[#BED8D4] bg-white p-1 shadow-lg"><button type="button" onClick={() => { setProfilePictureMenuOpen(false); photoInputRef.current?.click(); }} className="w-full rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Change / crop photo</button><button type="button" onClick={() => { setProfilePictureMenuOpen(false); void saveOwnProfile(profile.name, profile.bio ?? "", null); }} className="w-full rounded-md px-3 py-2 text-left text-sm font-semibold text-slate-600 hover:bg-[#EAF3F2]">Remove photo</button></div>}</>}

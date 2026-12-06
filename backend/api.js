@@ -133,7 +133,7 @@ app.use("/api", async (req, res, next) => {
             await db.users.updateOne({ kerb }, { $setOnInsert: {
                 kerb, kerbSearch: kerb.toLowerCase(), name: identity.name || kerb, namePrefixes: [identity.name || kerb],
                 bio: "", createdAt: now, roles: [], strikes: 0, moderationStatus: "active", blocked: [], blockedUserIds: [],
-                pfp: null, interests: [], campusRegion: null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true,
+                pfp: null, banner: null, interests: [], campusRegion: null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true,
                 identityProvider: "cloudflare-access", externalIdentityId,
                 verifiedUniversityIdentityId: identity.email, identityVerificationStatus: "verified", email: identity.email,
             } }, { upsert: true });
@@ -661,8 +661,8 @@ function initializeApi(runtimeEnv = {}) {
                 db.getLeaderboard(null),
             ]);
             if (!profile) return res.status(404).json({ msg: "Profile not found." });
-        const { kerb, name, bio, pfp, createdAt, identityVerificationStatus, postedQuests, completedQuests, confirmedPayments, paymentConfirmationRate, totalConfirmedEarningsCents, rating, reviewCount, ratingAsRequester, reviewsAsRequester, ratingAsAcceptor, reviewsAsAcceptor, frequentTags, reviews, preferredPaymentMethod, paymentInstructions, moderationStatus, strikes } = profile;
-            res.json({ kerb, name, bio, pfp, createdAt, rank: leaderboard.findIndex(user => user.kerb === kerb) + 1, identityVerificationStatus, postedQuests, completedQuests, confirmedPayments, paymentConfirmationRate, totalConfirmedEarningsCents, rating, reviewCount, ratingAsRequester, reviewsAsRequester, ratingAsAcceptor, reviewsAsAcceptor, frequentTags, ...(req.params.kerb === req.user.kerb ? { preferredPaymentMethod, paymentInstructions, moderationStatus, strikes, reviews } : { reviews: await db.publicReviews(profile.userId) }) });
+        const { kerb, name, bio, pfp, banner, createdAt, identityVerificationStatus, postedQuests, completedQuests, confirmedPayments, paymentConfirmationRate, totalConfirmedEarningsCents, rating, reviewCount, ratingAsRequester, reviewsAsRequester, ratingAsAcceptor, reviewsAsAcceptor, frequentTags, reviews, preferredPaymentMethod, paymentInstructions, moderationStatus, strikes } = profile;
+            res.json({ kerb, name, bio, pfp, banner, createdAt, rank: leaderboard.findIndex(user => user.kerb === kerb) + 1, identityVerificationStatus, postedQuests, completedQuests, confirmedPayments, paymentConfirmationRate, totalConfirmedEarningsCents, rating, reviewCount, ratingAsRequester, reviewsAsRequester, ratingAsAcceptor, reviewsAsAcceptor, frequentTags, ...(req.params.kerb === req.user.kerb ? { preferredPaymentMethod, paymentInstructions, moderationStatus, strikes, reviews } : { reviews: await db.publicReviews(profile.userId) }) });
         } catch (error) { next(error); }
     });
 
@@ -671,12 +671,14 @@ function initializeApi(runtimeEnv = {}) {
         const name = sanitizeText(req.body?.name, 80);
         const bio = sanitizeText(req.body?.bio, 300);
         const profileImageId = req.body?.profileImageId;
+        const profileBannerId = req.body?.profileBannerId;
         if (!name || typeof req.body?.bio !== "string" || req.body.bio.length > 300
-            || !(profileImageId === null || schemas.objectId(profileImageId))) {
+            || !(profileImageId === null || schemas.objectId(profileImageId))
+            || !(profileBannerId === undefined || profileBannerId === null || schemas.objectId(profileBannerId))) {
             return res.status(400).json({ msg: "Enter a name, keep your bio under 300 characters, and choose a valid profile photo." });
         }
         try {
-            const updated = await db.updateUserProfile(req.auth, { name, bio, profileImageId });
+            const updated = await db.updateUserProfile(req.auth, { name, bio, profileImageId, profileBannerId });
             if (!updated) return res.status(400).json({ msg: "That profile photo is invalid or your account could not be found." });
             return res.json({ result: "success" });
         } catch (error) { return next(error); }

@@ -278,7 +278,7 @@ class DBController {
         const isOwner = image.ownerId && schemas.objectId(identity.userId) && String(image.ownerId) === identity.userId;
         if (isOwner) return image;
         if (image.purpose === "profile") {
-            const profileOwner = await this.users.findOne({ pfp: image._id }, { projection: { kerb: 1 } });
+            const profileOwner = await this.users.findOne({ $or: [{ pfp: image._id }, { banner: image._id }] }, { projection: { kerb: 1 } });
             if (!profileOwner || await this.isBlockedEitherWay(viewer, profileOwner.kerb)) return null;
             return image;
         }
@@ -1289,11 +1289,12 @@ class DBController {
         return user?.termsAcceptedVersion === version;
     }
 
-    async updateUserProfile(actor, { name, bio, profileImageId }) {
+    async updateUserProfile(actor, { name, bio, profileImageId, profileBannerId }) {
         const identity = actorIdentity(actor);
         if (!schemas.objectId(identity.userId) || typeof name !== "string" || !name.trim() || name.length > 80
             || typeof bio !== "string" || bio.length > 300
-            || (profileImageId !== null && !schemas.objectId(profileImageId))) return false;
+            || (profileImageId !== null && !schemas.objectId(profileImageId))
+            || (profileBannerId !== undefined && profileBannerId !== null && !schemas.objectId(profileBannerId))) return false;
         const ownerId = new ObjectId(identity.userId);
         const selector = { _id: ownerId };
         let pfp = null;
@@ -1302,12 +1303,21 @@ class DBController {
             if (!image) return false;
             pfp = image._id;
         }
-        const result = await this.users.updateOne(selector, { $set: { name: name.trim(), namePrefixes: namePrefixes(name), bio: bio.trim(), pfp, profileUpdatedAt: new Date() } });
+        const set = { name: name.trim(), namePrefixes: namePrefixes(name), bio: bio.trim(), pfp, profileUpdatedAt: new Date() };
+        if (profileBannerId !== undefined) {
+            if (profileBannerId === null) set.banner = null;
+            else {
+                const image = await this.images.findOne({ _id: new ObjectId(profileBannerId), ownerId, purpose: "profile", requestId: null }, { projection: { _id: 1 } });
+                if (!image) return false;
+                set.banner = image._id;
+            }
+        }
+        const result = await this.users.updateOne(selector, { $set: set });
         return result.matchedCount === 1;
     }
 
     async signup(kerb, name, password) {
-        await this.users.insertOne({ kerb, kerbSearch: normalizeSearchQuery(kerb), name, namePrefixes: namePrefixes(name), bio: "", password, createdAt: new Date(), identityProvider: "local", externalIdentityId: null, verifiedUniversityIdentityId: null, identityVerificationStatus: "unverified", roles: [], strikes: 0, moderationStatus: "active", blocked: [], blockedUserIds: [], pfp: null, interests: [], campusRegion: null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true });
+        await this.users.insertOne({ kerb, kerbSearch: normalizeSearchQuery(kerb), name, namePrefixes: namePrefixes(name), bio: "", password, createdAt: new Date(), identityProvider: "local", externalIdentityId: null, verifiedUniversityIdentityId: null, identityVerificationStatus: "unverified", roles: [], strikes: 0, moderationStatus: "active", blocked: [], blockedUserIds: [], pfp: null, banner: null, interests: [], campusRegion: null, personalizedRecommendationsEnabled: true, publicDiscoveryEnabled: true });
     }
 
     async findUser(kerb) { return this.users.findOne({ kerb }); }
@@ -1507,7 +1517,7 @@ class DBController {
         const roleRatings = { asRequester: roleSummary("requester"), asAcceptor: roleSummary("acceptor") };
         const recentReviews = reviews.filter(isPublishedReview).map(review => ({ ...review, role: review.reviewerRole ?? review.role, reviewedUserRole: review.reviewedUserRole ?? (review.role === "completer" ? "acceptor" : "requester"), rating: reviewStarValue(review), tags: review.tags ?? [] }));
         return {
-            userId: String(user._id), kerb: user.kerb, name: user.name, bio: user.bio ?? "", pfp: user.pfp ? `/api/images/${user.pfp}` : null, createdAt: user.createdAt ?? null,
+            userId: String(user._id), kerb: user.kerb, name: user.name, bio: user.bio ?? "", pfp: user.pfp ? `/api/images/${user.pfp}` : null, banner: user.banner ? `/api/images/${user.banner}` : null, createdAt: user.createdAt ?? null,
             identityVerificationStatus: user.identityProvider === "mit-touchstone" && user.externalIdentityId && user.verifiedUniversityIdentityId && user.identityVerificationStatus === "verified" ? "verified" : "unverified",
             ...(includePrivate ? {
                 moderationStatus: user.moderationStatus ?? "active",
