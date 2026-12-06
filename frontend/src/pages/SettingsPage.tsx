@@ -135,7 +135,7 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
       <div className="grid items-start gap-7 md:grid-cols-[230px_minmax(0,1fr)] md:gap-10">
         {(!mobileMenuOpen || desktop) && <nav aria-label="Settings sections" className="grid content-start gap-1 border-b border-[#BED8D4] pb-4 md:border-b-0 md:border-r md:pb-0 md:pr-5">
           {sections.map(section => <button key={section.id} type="button" aria-current={tab === section.id ? "page" : undefined} onClick={() => { setTab(section.id); setMobileMenuOpen(false); }} className={["flex min-h-12 items-center gap-3 rounded-lg border-l-4 px-3 text-left transition", tab === section.id && !mobileMenuOpen ? "border-[#08679e] bg-[#E5F1F3] text-[#08679e]" : "border-transparent text-slate-600 hover:bg-[#EAF3F2]"].join(" ")}>
-            <Icon name={section.icon} size={19} /><span className="min-w-0"><span className="block text-sm font-bold">{section.label}</span><span className="hidden text-xs text-slate-500 lg:block">{section.description}</span></span>
+            <Icon name={section.icon} size={19} /><span className="min-w-0"><span className="block text-sm font-bold">{section.label}</span></span>
           </button>)}
           {mobileMenuOpen && <button type="button" onClick={() => onSignOut?.()} className="mt-4 min-h-12 rounded-lg px-3 text-left font-bold text-slate-600 hover:bg-[#EAF3F2] md:hidden">Sign out</button>}
         </nav>}
