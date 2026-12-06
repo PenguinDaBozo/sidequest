@@ -67,6 +67,7 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
     setSelectedId(address.id);
     localStorage.setItem("sidequest-selected-dropoff", address.id);
     localStorage.setItem("sidequest-default-dropoff", address.address);
+    localStorage.removeItem("sidequest-dropoff-coordinates");
     onSelectAddress(address);
     setError("");
   }
@@ -144,9 +145,29 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
     setSelectedId(detail.id);
     localStorage.setItem("sidequest-selected-dropoff", detail.id);
     localStorage.setItem("sidequest-default-dropoff", detail.address);
+    localStorage.removeItem("sidequest-dropoff-coordinates");
     onSelectAddress(detail);
     setDetail(null);
     setError("");
+  }
+
+  function useDetail() {
+    if (!detail) return;
+    if (typeof detail.lat !== "number" || typeof detail.lng !== "number") { setError("Choose a suggested address to confirm its map location before using it."); return; }
+    const issue = addressPolicyError(detail.address, detail.instructions);
+    if (issue) { setError(issue); return; }
+    if (addresses.some(address => address.id === detail.id)) {
+      setSelectedId(detail.id);
+      localStorage.setItem("sidequest-selected-dropoff", detail.id);
+      localStorage.removeItem("sidequest-dropoff-coordinates");
+    } else {
+      setSelectedId("");
+      localStorage.removeItem("sidequest-selected-dropoff");
+      localStorage.setItem("sidequest-dropoff-coordinates", JSON.stringify({ lat: detail.lat, lng: detail.lng }));
+    }
+    localStorage.setItem("sidequest-default-dropoff", detail.address);
+    onSelectAddress(detail);
+    onClose();
   }
 
   function removeDetail() {
@@ -157,6 +178,7 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
       setSelectedId("");
       localStorage.removeItem("sidequest-selected-dropoff");
       localStorage.removeItem("sidequest-default-dropoff");
+      localStorage.removeItem("sidequest-dropoff-coordinates");
       onSelectAddress(null);
     }
     setDetail(null);
@@ -246,8 +268,8 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
 
       <footer className="border-t border-[#BED8D4] bg-white p-5">
         <div className="flex gap-2">
-          {detail && <button onClick={removeDetail} className="flex-1 rounded-[5px] border border-red-200 p-3 font-bold text-red-700 hover:bg-red-50">Remove</button>}
-          {detail ? <button onClick={saveDetail} className="flex-1 rounded-[5px] bg-[#08679e] p-3 font-bold text-white">Save</button> : <button onClick={onClose} className="w-full rounded-[5px] bg-[#08679e] p-3 font-bold text-white">Done</button>}
+          {detail && addresses.some(address => address.id === detail.id) && <button onClick={removeDetail} className="rounded-[5px] border border-red-200 px-4 py-3 font-bold text-red-700 hover:bg-red-50">Remove</button>}
+          {detail ? <><button onClick={useDetail} className="flex-1 rounded-[5px] bg-[#08679e] p-3 font-bold text-white">Use this address</button><button onClick={saveDetail} className="rounded-[5px] border border-[#BED8D4] px-4 py-3 font-bold text-[#08679e]">Save</button></> : <button onClick={onClose} className="w-full rounded-[5px] bg-[#08679e] p-3 font-bold text-white">Done</button>}
         </div>
       </footer>
     </section>

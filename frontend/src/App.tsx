@@ -45,9 +45,15 @@ function selectedDropoffCoordinates(): Coordinates {
   try {
     const addresses: unknown = JSON.parse(localStorage.getItem("sidequest-saved-dropoffs") ?? "[]");
     const selectedId = localStorage.getItem("sidequest-selected-dropoff");
-    if (!Array.isArray(addresses) || !selectedId) return null;
-    const address = addresses.find(item => item?.id === selectedId && Number.isFinite(item?.lat) && Number.isFinite(item?.lng));
-    return address ? { lat: address.lat, lng: address.lng } : null;
+    if (Array.isArray(addresses) && selectedId) {
+      const address = addresses.find(item => item?.id === selectedId && Number.isFinite(item?.lat) && Number.isFinite(item?.lng));
+      if (address) return { lat: address.lat, lng: address.lng };
+    }
+    const temporary: unknown = JSON.parse(localStorage.getItem("sidequest-dropoff-coordinates") ?? "null");
+    const point = temporary as { lat?: number; lng?: number } | null;
+    return point && Number.isFinite(point.lat) && Number.isFinite(point.lng)
+      ? { lat: point.lat!, lng: point.lng! }
+      : null;
   } catch { return null; }
 }
 
