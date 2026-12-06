@@ -4,6 +4,7 @@ import Icon from "../components/Icon";
 import Avatar from "../components/Avatar";
 import useDismissible from "../hooks/useDismissible";
 import { uploadImage } from "../data/imageUpload";
+import "./UserLookupPage.css";
 
 type User = { kerb: string; name: string; pfp?: string | null; rating: number | null; reviewCount: number; completedQuests?: number; identityVerificationStatus?: string; explanation?: string };
 type Recommendation = User;
@@ -36,11 +37,12 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   const [recentUsers, setRecentUsers] = useState<User[]>([]);
   const [searchResults, setSearchResults] = useState<User[]>([]);
   const [lookupQuery, setLookupQuery] = useState(initialQuery);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [searchPage, setSearchPage] = useState(1);
   const [hasMoreResults, setHasMoreResults] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(-1);
   const [loading, setLoading] = useState(true);
-  const [searching, setSearching] = useState(false);
+  const [searching, setSearching] = useState(initialQuery.trim().length >= 2);
   const [error, setError] = useState("");
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
@@ -53,6 +55,8 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   const [editProfileSaving, setEditProfileSaving] = useState(false);
   const [profilePictureMenuOpen, setProfilePictureMenuOpen] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchAreaRef = useRef<HTMLDivElement>(null);
   const lookupQueryRef = useRef(lookupQuery);
   const profilePictureMenuRef = useDismissible<HTMLDivElement>(profilePictureMenuOpen, () => setProfilePictureMenuOpen(false), "global-popover");
 
@@ -131,7 +135,18 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
 
   useEffect(() => {
     if (!initialProfileKerb) return;
-    const timer = window.setTimeout(() => { void openProfile(initialProfileKerb); }, 0);
+    const timer = window.setTimeout(() => {
+      void apiFetch("/api/users/recent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kerb: initialProfileKerb }) })
+        .then(async response => {
+          if (!response.ok) return;
+          const recentResponse = await apiFetch("/api/users/recent");
+          if (recentResponse.ok) {
+            const result = await recentResponse.json().catch(() => null);
+            setRecentUsers(result?.data ?? []);
+          }
+        }).catch(() => {});
+      void openProfile(initialProfileKerb);
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [initialProfileKerb, searchVersion]);
 
@@ -140,7 +155,7 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     if (query.length < 2) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setSearching(true); setError("");
+      setError("");
       apiFetch(`/api/users/search?q=${encodeURIComponent(query)}&page=1`, { signal: controller.signal })
         .then(async response => { const result = await response.json().catch(() => null); if (!response.ok) throw new Error(result?.msg ?? "Could not search users."); return result?.data; })
         .then(data => { if (!controller.signal.aborted) { setSearchResults(data?.users ?? []); setHasMoreResults(Boolean(data?.hasMore)); setSearching(false); setError(""); } })
@@ -166,8 +181,35 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
 
   async function selectPerson(user: User) {
     setError("");
+    setSearchFocused(false);
     void apiFetch("/api/users/recent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kerb: user.kerb }) }).then(() => apiFetch("/api/users/recent").then(response => response.json()).then(result => setRecentUsers(result?.data ?? []))).catch(() => {});
     await openProfile(user.kerb);
+  }
+
+  function searchRecentPerson(user: User) {
+    lookupQueryRef.current = user.kerb;
+    setLookupQuery(user.kerb);
+    setSearchResults([]);
+    setSearchPage(1);
+    setHasMoreResults(false);
+    setSearching(user.kerb.trim().length >= 2);
+    setActiveResultIndex(-1);
+    setError("");
+    setSearchFocused(true);
+    searchInputRef.current?.focus();
+  }
+
+  function cancelSearch() {
+    lookupQueryRef.current = "";
+    setLookupQuery("");
+    setSearchResults([]);
+    setSearchPage(1);
+    setHasMoreResults(false);
+    setSearching(false);
+    setActiveResultIndex(-1);
+    setError("");
+    setSearchFocused(false);
+    searchInputRef.current?.blur();
   }
 
   async function removeRecent(kerb: string) {
@@ -181,22 +223,34 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   }
 
   function handleSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
-    const list = lookupQuery.trim().length >= 2 ? searchResults : recommendations;
+    const query = lookupQuery.trim().replace(/^@/, "").toLocaleLowerCase();
+    const list = query ? searchResults : recommendations;
     if (event.key === "ArrowDown" && list.length) { event.preventDefault(); setActiveResultIndex(index => (index + 1) % list.length); }
     else if (event.key === "ArrowUp" && list.length) { event.preventDefault(); setActiveResultIndex(index => (index <= 0 ? list.length - 1 : index - 1)); }
     else if (event.key === "Enter" && activeResultIndex >= 0 && list[activeResultIndex]) { event.preventDefault(); void selectPerson(list[activeResultIndex]); }
-    else if (event.key === "Escape") { setLookupQuery(""); setActiveResultIndex(-1); }
+    else if (event.key === "Enter" && query.length >= 2 && !searching) {
+      const exactMatch = searchResults.find(user => user.kerb.toLocaleLowerCase() === query);
+      if (exactMatch) {
+        event.preventDefault();
+        lookupQueryRef.current = "";
+        setLookupQuery("");
+        setSearchResults([]);
+        setSearchPage(1);
+        setHasMoreResults(false);
+        void selectPerson(exactMatch);
+      }
+    }
+    else if (event.key === "Escape") { cancelSearch(); }
   }
 
-  const personRow = (user: User, index: number, recent = false) => <div key={`${user.kerb}-${index}`} className="group flex min-w-0 items-center gap-3 py-3">
-    <button type="button" onClick={() => void selectPerson(user)} aria-current={activeResultIndex === index && !recent ? "true" : undefined} className={`flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left transition hover:bg-[#EAF3F2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3] ${activeResultIndex === index && !recent ? "bg-[#EAF3F2]" : ""}`}>
-      <Avatar initials={(user.name || user.kerb).slice(0, 1).toUpperCase()} imageUrl={user.pfp} />
-      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-[#102A3A]">{user.name}</span><span className="block truncate text-sm text-slate-500">@{user.kerb}</span>{user.explanation && <span className="mt-1 block truncate text-xs text-slate-500">{user.explanation}</span>}</span>
-      {user.rating != null && user.reviewCount > 0 && <span className="shrink-0 text-xs text-slate-500">★ {user.rating.toFixed(1)} · {user.reviewCount}</span>}
-      <Icon name="chevron" size={16} />
-    </button>
-    {recent && <button type="button" aria-label={`Remove ${user.name} from recent searches`} title="Remove from recent searches" onClick={() => void removeRecent(user.kerb)} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 opacity-70 hover:bg-slate-100 hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">×</button>}
-  </div>;
+  const personRow = (user: User, index: number) => {
+    const sameName = user.name.trim().toLocaleLowerCase() === user.kerb.toLocaleLowerCase();
+    return <button key={`${user.kerb}-${index}`} type="button" onClick={() => void selectPerson(user)} aria-current={activeResultIndex === index ? "true" : undefined} className={`people-result-row flex min-h-[68px] w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--sq-focus)] ${activeResultIndex === index ? "is-active" : ""}`}>
+      <Avatar compact initials={(user.name || user.kerb).slice(0, 1).toUpperCase()} imageUrl={user.pfp} />
+      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-[#102A3A]">{user.name || user.kerb}</span>{!sameName && <span className="block truncate text-xs text-slate-500">@{user.kerb}</span>}{user.explanation && <span className="mt-0.5 block truncate text-xs text-slate-500">{user.explanation}</span>}<span className="mt-1 flex items-center gap-1 text-xs">{user.rating != null && user.reviewCount > 0 ? <><Icon name="star" size={12} className="people-rated-star" /><span className="people-rating">{user.rating.toFixed(1)} · {user.reviewCount} {user.reviewCount === 1 ? "review" : "reviews"}</span></> : <><Icon name="star" size={12} className="people-empty-star" /><span className="people-no-rating">No reviews yet</span></>}</span></span>
+      <Icon name="chevron" size={17} />
+    </button>;
+  };
   if (profileLoading && !profile) return <main role="status" className="min-h-[calc(100dvh-64px)] px-5 py-16 text-center text-slate-600">Loading profile…</main>;
   if (profileError && !profile) return <main className="min-h-[calc(100dvh-64px)] px-5 py-12"><div className="mx-auto max-w-3xl"><button type="button" onClick={() => setProfileError("")} className="mb-5 text-sm font-semibold text-[#08679e]">← Back to recommendations</button><p role="alert" className="rounded-xl border border-red-200 bg-white p-4 text-sm text-red-700">{profileError}</p></div></main>;
 
@@ -229,13 +283,20 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     </main>;
   }
 
-  return <main className="min-h-[calc(100dvh-64px)] bg-[#F7F9F9] px-5 py-7 sm:px-8"><section className="mx-auto max-w-2xl">
+  const hasQuery = lookupQuery.trim().length > 0;
+  const queryReady = lookupQuery.trim().length >= 2;
+  return <main className="people-discovery-page min-h-[calc(100dvh-64px)] px-5 py-7 sm:px-8"><section className="mx-auto max-w-[680px]">
     <h1 className="mb-4 text-xl font-bold tracking-tight text-[#102A3A]">Search people</h1>
-    <div className="people-search-field flex h-14 items-center gap-3 rounded-xl border border-transparent px-4 shadow-sm transition focus-within:border-[#2081C3] focus-within:ring-2 focus-within:ring-[#2081C3]/15"><Icon name="search" size={19} /><label htmlFor="people-search" className="sr-only">Search by name or username</label><input id="people-search" value={lookupQuery} onChange={event => { const query = event.target.value; lookupQueryRef.current = query; setLookupQuery(query); setSearchResults([]); setSearchPage(1); setHasMoreResults(false); setSearching(false); setActiveResultIndex(-1); setError(""); }} onKeyDown={handleSearchKeyDown} aria-controls="people-results" aria-autocomplete="list" placeholder="Search by name or username" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400" />{lookupQuery && <button type="button" aria-label="Clear search" onClick={() => { lookupQueryRef.current = ""; setLookupQuery(""); setSearchResults([]); setSearchPage(1); setHasMoreResults(false); setSearching(false); setActiveResultIndex(-1); setError(""); }} className="text-lg text-slate-500 hover:text-[#08679e]">×</button>}</div>
+    <div ref={searchAreaRef} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchFocused(false); }}>
+      <div className="people-search-field flex h-12 items-center gap-3 rounded-xl border border-transparent px-4 transition focus-within:border-[#2081C3] focus-within:ring-2 focus-within:ring-[#2081C3]/15">
+        <Icon name="search" size={19} /><label htmlFor="people-search" className="sr-only">Search by name or username</label>
+        <input ref={searchInputRef} id="people-search" value={lookupQuery} onFocus={() => setSearchFocused(true)} onChange={event => { const query = event.target.value; lookupQueryRef.current = query; setLookupQuery(query); setSearchResults([]); setSearchPage(1); setHasMoreResults(false); setSearching(query.trim().length >= 2); setActiveResultIndex(-1); setError(""); }} onKeyDown={handleSearchKeyDown} aria-controls="people-results" aria-autocomplete="list" placeholder="Search by name or username" className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-slate-400" />
+        {lookupQuery && <button type="button" aria-label="Clear search" onClick={() => { lookupQueryRef.current = ""; setLookupQuery(""); setSearchResults([]); setSearchPage(1); setHasMoreResults(false); setSearching(false); setActiveResultIndex(-1); setError(""); searchInputRef.current?.focus(); }} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-lg text-slate-500 hover:bg-[#EAF3F2]">×</button>}
+        {searchFocused && <button type="button" onClick={cancelSearch} className="shrink-0 rounded-md px-1 py-2 text-sm font-semibold text-[#08679e]">Cancel</button>}
+      </div>
+      {searchFocused && !lookupQuery.trim() && recentUsers.length > 0 && <section className="mt-4" aria-labelledby="recent-searches-heading"><div className="mb-2 flex items-center justify-between"><h2 id="recent-searches-heading" className="text-sm font-semibold text-slate-700">Recent searches</h2><button type="button" onClick={() => void clearRecent()} className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:text-[#08679e]">Clear all</button></div><div className="flex flex-wrap gap-2">{recentUsers.slice(0, 5).map(user => <div key={user.kerb} className="people-recent-chip flex h-9 max-w-full items-center gap-1 rounded-full pl-3 pr-1"><Icon name="history" size={14} /><button type="button" onClick={() => searchRecentPerson(user)} className="max-w-48 truncate px-1 text-xs font-medium">{user.kerb}</button><button type="button" aria-label={`Remove ${user.kerb} from recent searches`} onClick={() => void removeRecent(user.kerb)} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-black/5">×</button></div>)}</div></section>}
+    </div>
     {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
-    {lookupQuery.trim().length >= 2 ? <section id="people-results" aria-label="Search results" className="mt-5"><h2 className="mb-1 text-sm font-semibold text-slate-700">Search results</h2>{searching && !searchResults.length && <p role="status" className="py-5 text-sm text-slate-500">Searching…</p>}{!searching && searchResults.length === 0 && !error && <p className="py-5 text-sm text-slate-500">No people found.</p>}{searchResults.map((user, index) => personRow(user, index))}{hasMoreResults && <button type="button" onClick={() => void loadMoreResults()} disabled={searching} className="mt-2 w-full rounded-lg py-3 text-sm font-semibold text-[#08679e] hover:bg-[#EAF3F2] disabled:opacity-60">{searching ? "Loading…" : "Load more"}</button>}</section> : <>
-      {recentUsers.length > 0 && <section className="mt-5" aria-labelledby="recent-searches-heading"><div className="mb-1 flex items-center justify-between"><h2 id="recent-searches-heading" className="text-sm font-semibold text-slate-700">Recent searches</h2><button type="button" onClick={() => void clearRecent()} className="text-xs font-medium text-slate-500 hover:text-[#08679e]">Clear all</button></div>{recentUsers.map((user, index) => personRow(user, index, true))}</section>}
-      <section id="people-results" aria-labelledby="suggested-heading" className="mt-5"><div className="mb-1 flex items-center justify-between"><h2 id="suggested-heading" className="text-sm font-semibold text-slate-700">Suggested for you</h2><span className="text-xs text-slate-500">Top 5</span></div>{loading ? <p role="status" className="py-5 text-sm text-slate-500">Finding people…</p> : recommendations.length ? recommendations.slice(0, 5).map((user, index) => personRow(user, index)) : !error && <p className="py-5 text-sm text-slate-500">No suggestions yet.</p>}</section>
-    </>}
+    {hasQuery ? <section id="people-results" aria-label="Search results" className="mt-5"><h2 className="mb-1 text-sm font-semibold text-slate-700">Search results</h2>{!queryReady && <p className="py-5 text-sm text-slate-500">Type at least 2 characters to search.</p>}{queryReady && searching && <p role="status" className="py-5 text-sm text-slate-500">Searching…</p>}{queryReady && !searching && searchResults.length === 0 && !error && <p className="py-5 text-sm text-slate-500">No people found.</p>}{searchResults.map((user, index) => personRow(user, index))}{hasMoreResults && <button type="button" onClick={() => void loadMoreResults()} disabled={searching} className="mt-2 min-h-11 w-full rounded-lg text-sm font-semibold text-[#08679e] hover:bg-[#EAF3F2] disabled:opacity-60">{searching ? "Loading…" : "Load more"}</button>}</section> : <section id="people-results" aria-labelledby="suggested-heading" className="mt-5"><h2 id="suggested-heading" className="mb-1 text-sm font-semibold text-slate-700">Suggested for you</h2>{loading ? <p role="status" className="py-5 text-sm text-slate-500">Finding people…</p> : recommendations.length ? recommendations.slice(0, 5).map((user, index) => personRow(user, index)) : !error && <p className="py-5 text-sm text-slate-500">No suggestions yet.</p>}</section>}
   </section></main>;
 }

@@ -69,7 +69,7 @@ test("Mongo search ranks an exact username first, searches name prefixes, and pa
       return { limit: () => ({ toArray: async () => matching.slice(0, 201) }) };
     },
   };
-  db.getUserMetrics = async kerb => ({ kerb, name: candidates.find(candidate => candidate.kerb === kerb)?.name ?? "", pfp: null, rating: null, reviewCount: 0, completedQuests: 0, identityVerificationStatus: "unverified" });
+  db.getPublicDiscoveryMetrics = async selected => new Map(selected.map(candidate => [candidate.kerb, { kerb: candidate.kerb, name: candidate.name, pfp: null, rating: null, reviewCount: 0, completedQuests: 0, identityVerificationStatus: "unverified" }]));
 
   const exactSearch = await db.searchUsers("@alex", { userId: String(viewer._id), kerb: viewer.kerb });
   assert.deepEqual(exactSearch.users.map(user => user.kerb), ["alex", "alexander"]);
@@ -83,6 +83,36 @@ test("Mongo search ranks an exact username first, searches name prefixes, and pa
   assert.equal(firstPage.hasMore, true);
   assert.equal(secondPage.users.length, 2);
   assert.equal(secondPage.hasMore, false);
+});
+
+test("public people ratings and activity are loaded with batched collection reads", async () => {
+  const firstId = new ObjectId();
+  const secondId = new ObjectId();
+  const candidates = [
+    { _id: firstId, kerb: "one", name: "One", pfp: null },
+    { _id: secondId, kerb: "two", name: "Two", pfp: null },
+  ];
+  const calls = { users: 0, reviews: 0, requests: 0 };
+  const db = Object.create(DBController.prototype);
+  db.users = { find() { calls.users += 1; return { toArray: async () => candidates }; } };
+  db.reviews = { find() { calls.reviews += 1; return { toArray: async () => [
+    { targetId: firstId, rating: 5, publicationStatus: "published" },
+    { target: "one", rating: 4, publicationStatus: "published" },
+    { target: "two", rating: 1, moderationStatus: "hidden" },
+  ] }; } };
+  db.requests = { find() { calls.requests += 1; return { toArray: async () => [
+    { requesterId: firstId, status: "completed", paymentConfirmedAt: new Date() },
+    { helper: "two", status: "completed", paymentConfirmedAt: new Date() },
+  ] }; } };
+
+  const metrics = await db.getPublicDiscoveryMetrics(candidates);
+  assert.deepEqual(calls, { users: 1, reviews: 1, requests: 1 });
+  assert.equal(metrics.get("one").rating, 4.5);
+  assert.equal(metrics.get("one").reviewCount, 2);
+  assert.equal(metrics.get("one").completedQuests, 1);
+  assert.equal(metrics.get("two").rating, null);
+  assert.equal(metrics.get("two").reviewCount, 0);
+  assert.equal(metrics.get("two").completedQuests, 1);
 });
 
 test("discovery preference updates accept partial settings and skip unchanged writes", async () => {

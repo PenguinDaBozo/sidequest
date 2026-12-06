@@ -11,6 +11,7 @@ export type IconName =
   | "chat"
   | "edit"
   | "grid"
+  | "history"
   | "home"
   | "location"
   | "map"
@@ -31,7 +32,7 @@ export type IconName =
   | "book"
   | "x";
 
-export default function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+export default function Icon({ name, size = 20, className }: { name: IconName; size?: number; className?: string }) {
   const paths: Record<IconName, ReactNode> = {
     arrow: <path d="m15 18-6-6 6-6" />,
     bell: (
@@ -49,6 +50,7 @@ export default function Icon({ name, size = 20 }: { name: IconName; size?: numbe
     chat: <path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20l1.2-4.6A8.5 8.5 0 1 1 21 11.5Z" />,
     edit: <><path d="m14 5 5 5M4 20l4.5-1 10-10a2.12 2.12 0 0 0-3-3l-10 10L4 20Z" /></>,
     grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
+    history: <><path d="M3 11a9 9 0 1 0 2.2-5.9L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></>,
     home: <><path d="m3 10 9-7 9 7"/><path d="M5 9v12h14V9M9 21v-7h6v7"/></>,
     truck: <><path d="M3 6h12v12H3zM15 10h4l3 3v5h-7z"/><circle cx="7.5" cy="19" r="1.5"/><circle cx="18.5" cy="19" r="1.5"/></>,
     wrench: <><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L14 13l-3-3z"/></>,
@@ -98,6 +100,7 @@ export default function Icon({ name, size = 20 }: { name: IconName; size?: numbe
   return (
     <svg
       aria-hidden="true"
+      className={className}
       width={size}
       height={size}
       viewBox="0 0 24 24"

@@ -1542,6 +1542,38 @@ class DBController {
         ] };
     }
 
+    async getPublicDiscoveryMetrics(candidates) {
+        if (!candidates.length) return new Map();
+        const kerbs = [...new Set(candidates.map(user => user.kerb).filter(Boolean))];
+        const ids = candidates.map(user => user._id).filter(Boolean);
+        const [users, reviews, quests] = await Promise.all([
+            this.users.find({ kerb: { $in: kerbs } }, { projection: { _id: 1, kerb: 1, name: 1, pfp: 1, identityProvider: 1, externalIdentityId: 1, verifiedUniversityIdentityId: 1, identityVerificationStatus: 1 } }).toArray(),
+            this.reviews.find({ $and: [
+                { publicationStatus: { $in: ["published", null] } },
+                { moderationStatus: { $nin: ["hidden", "removed"] } },
+                { $or: [...(ids.length ? [{ targetId: { $in: ids } }] : []), { target: { $in: kerbs } }] },
+            ] }, { projection: { targetId: 1, target: 1, rating: 1, ratings: 1, publicationStatus: 1, moderationStatus: 1 } }).toArray(),
+            this.requests.find({ $and: [
+                { deletedAt: null },
+                { $or: [...(ids.length ? [{ requesterId: { $in: ids } }, { helperId: { $in: ids } }] : []), { requester: { $in: kerbs } }, { helper: { $in: kerbs } }] },
+            ] }, { projection: { requesterId: 1, helperId: 1, requester: 1, helper: 1, status: 1, paymentConfirmedAt: 1 } }).toArray(),
+        ]);
+        const reviewsByKerb = new Map(kerbs.map(kerb => [kerb, []]));
+        for (const user of users) {
+            const matches = reviews.filter(review => review.targetId && String(review.targetId) === String(user._id) || review.target === user.kerb);
+            reviewsByKerb.set(user.kerb, matches);
+        }
+        return new Map(users.map(user => {
+            const userQuests = quests.filter(quest => quest.requesterId && String(quest.requesterId) === String(user._id)
+                || quest.helperId && String(quest.helperId) === String(user._id)
+                || !quest.requesterId && quest.requester === user.kerb
+                || !quest.helperId && quest.helper === user.kerb);
+            const completedQuests = userQuests.filter(quest => normalizeQuestStatus(quest.status) === "completed" && quest.paymentConfirmedAt).length;
+            const identityVerificationStatus = user.identityProvider === "mit-touchstone" && user.externalIdentityId && user.verifiedUniversityIdentityId && user.identityVerificationStatus === "verified" ? "verified" : "unverified";
+            return [user.kerb, { kerb: user.kerb, name: user.name, pfp: user.pfp ? `/api/images/${user.pfp}` : null, ...ratingSummary(reviewsByKerb.get(user.kerb) ?? []), completedQuests, identityVerificationStatus }];
+        }));
+    }
+
     async searchUsers(query, viewer, { page = 1, limit = 10 } = {}) {
         const normalized = normalizeSearchQuery(query);
         if (normalized.length < 2) return { users: [], page: 1, hasMore: false };
@@ -1564,12 +1596,9 @@ class DBController {
         const start = (safePage - 1) * safeLimit;
         const pageCandidates = candidates.slice(start, start + safeLimit);
         const hasMore = safePage < 20 && candidates.length > start + safeLimit;
-        const users = await Promise.all(pageCandidates.map(async user => {
-            const profile = await this.getUserMetrics(user.kerb);
-            if (!profile) return null;
-            return { kerb: profile.kerb, name: profile.name, pfp: profile.pfp, rating: profile.rating, reviewCount: profile.reviewCount, completedQuests: profile.completedQuests, identityVerificationStatus: profile.identityVerificationStatus };
-        }));
-        return { users: users.filter(Boolean), page: safePage, hasMore };
+        const metrics = await this.getPublicDiscoveryMetrics(pageCandidates);
+        const users = pageCandidates.map(user => metrics.get(user.kerb)).filter(Boolean);
+        return { users, page: safePage, hasMore };
     }
 
     async getLeaderboard(viewer) {
@@ -1597,10 +1626,10 @@ class DBController {
             this.requests.find({ ...historyFilter, deletedAt: null }, { projection: { category: 1, status: 1 } }).limit(250).toArray(),
             this.requests.find({ deletedAt: null, $or: [{ requester: { $in: candidateKerbs } }, { helper: { $in: candidateKerbs } }] }, { projection: { requester: 1, helper: 1, category: 1, status: 1, paymentConfirmedAt: 1 } }).sort({ createdAt: -1 }).limit(500).toArray(),
             this.requests.find({ deletedAt: null, status: "completed", paymentConfirmedAt: { $type: "date" }, $or: [{ requester: identity.kerb, helper: { $in: candidateKerbs } }, { helper: identity.kerb, requester: { $in: candidateKerbs } }] }, { projection: { requester: 1, helper: 1 } }).limit(250).toArray(),
-            Promise.all(candidates.slice(0, 30).map(candidate => this.getUserMetrics(candidate.kerb))),
+            this.getPublicDiscoveryMetrics(candidates),
             this.recommendationImpressions.find({ viewerId, shownAt: { $gte: new Date(Date.now() - 7 * 86400000) } }, { projection: { candidateId: 1 } }).toArray(),
         ]);
-        const metricByKerb = new Map(metrics.filter(Boolean).map(metric => [metric.kerb, metric]));
+        const metricByKerb = metrics;
         const recentlyShown = new Set(exposures.map(entry => String(entry.candidateId)));
         const viewerCategories = [...new Set(viewerQuests.map(quest => quest.category).filter(Boolean))];
         const scored = candidates.filter(candidate => metricByKerb.has(candidate.kerb)).map(candidate => {
@@ -1620,9 +1649,10 @@ class DBController {
             selected.push(item); if (item.category) seenCategories.add(item.category);
         }
         for (const item of scored) if (selected.length < 5 && !selected.includes(item)) selected.push(item);
-        if (selected.length) {
+        const newExposures = selected.filter(({ candidate }) => !recentlyShown.has(String(candidate._id)));
+        if (newExposures.length) {
             const now = new Date();
-            await this.recommendationImpressions.bulkWrite(selected.map(({ candidate }) => ({ updateOne: { filter: { viewerId, candidateId: candidate._id }, update: { $set: { shownAt: now, expiresAt: new Date(now.getTime() + 30 * 86400000) }, $setOnInsert: { createdAt: now } }, upsert: true } })), { ordered: false });
+            await this.recommendationImpressions.bulkWrite(newExposures.map(({ candidate }) => ({ updateOne: { filter: { viewerId, candidateId: candidate._id }, update: { $set: { shownAt: now, expiresAt: new Date(now.getTime() + 30 * 86400000) }, $setOnInsert: { createdAt: now } }, upsert: true } })), { ordered: false });
         }
         return { recommendations: selected.map(({ profile, candidate, reasons }) => ({ kerb: profile.kerb, name: profile.name, pfp: profile.pfp, rating: profile.rating, reviewCount: profile.reviewCount, completedQuests: profile.completedQuests, explanation: reasons[0] ?? "" })) };
     }
@@ -1648,13 +1678,10 @@ class DBController {
         const viewer = await this.users.findOne({ _id: viewerId }, { projection: { kerb: 1, blocked: 1, blockedUserIds: 1 } });
         if (!viewer) return [];
         const history = await this.recentUserSearches.find({ viewerId }).sort({ selectedAt: -1 }).limit(5).toArray();
-        const users = await Promise.all(history.map(async entry => {
-            const target = await this.users.findOne({ kerb: entry.targetKerb, ...this.discoveryEligibilityQuery(viewer) }, { projection: { kerb: 1, name: 1 } });
-            if (!target || await this.isBlockedEitherWay(viewer, target)) return null;
-            const metric = await this.getUserMetrics(target.kerb);
-            return metric ? { kerb: metric.kerb, name: metric.name, pfp: metric.pfp, rating: metric.rating, reviewCount: metric.reviewCount, explanation: "" } : null;
-        }));
-        return users.filter(Boolean);
+        if (!history.length) return [];
+        const targets = await this.users.find({ $and: [this.discoveryEligibilityQuery(viewer), { kerb: { $in: history.map(entry => entry.targetKerb) } }] }, { projection: { _id: 1, kerb: 1 } }).toArray();
+        const metrics = await this.getPublicDiscoveryMetrics(targets);
+        return history.map(entry => metrics.get(entry.targetKerb)).filter(Boolean).map(metric => ({ ...metric, explanation: "" }));
     }
 
     async removeRecentUserSearch(actor, targetKerb) {
