@@ -856,15 +856,22 @@ function initializeApi(runtimeEnv = {}) {
         if (rateLimited(req, res, "discovery-preferences", 20)) return;
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
         const body = req.body ?? {};
-        const { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled } = body;
-        if (!Array.isArray(interests) || interests.length > 10 || interests.some(value => !discovery.INTERESTS.includes(value))
-            || !(campusRegion === null || discovery.CAMPUS_REGIONS.includes(campusRegion))
-            || typeof personalizedRecommendationsEnabled !== "boolean" || typeof publicDiscoveryEnabled !== "boolean") return res.status(400).json({ msg: "Review your discovery settings and try again." });
+        if (Object.hasOwn(body, "interests") && (!Array.isArray(body.interests) || body.interests.length > 10 || body.interests.some(value => !discovery.INTERESTS.includes(value)))) return res.status(400).json({ msg: "Choose up to 10 supported interests." });
+        if (Object.hasOwn(body, "campusRegion") && !(body.campusRegion === null || discovery.CAMPUS_REGIONS.includes(body.campusRegion))) return res.status(400).json({ msg: "Choose a supported people suggestion area." });
+        for (const key of ["personalizedRecommendationsEnabled", "publicDiscoveryEnabled", "questRecommendationsEnabled", "followLocation", "showGpsAccuracy", "showRouteOverview", "defaultLocationSharingEnabled", "notificationsQuestEnabled", "notificationsMessagesEnabled", "notificationsPaymentsEnabled", "notificationsReviewsEnabled"]) {
+            if (Object.hasOwn(body, key) && typeof body[key] !== "boolean") return res.status(400).json({ msg: "Review your discovery settings and try again." });
+        }
         if (Object.hasOwn(body, "preferredQuestCategories") && (!Array.isArray(body.preferredQuestCategories) || body.preferredQuestCategories.length > discovery.QUEST_CATEGORIES.length || body.preferredQuestCategories.some(value => !discovery.QUEST_CATEGORIES.includes(value)))) return res.status(400).json({ msg: "Choose valid quest categories." });
-        if (Object.hasOwn(body, "preferredQuestDistanceKm") && !(body.preferredQuestDistanceKm === null || [0.5, 1, 2, 5, 10, 25].includes(body.preferredQuestDistanceKm))) return res.status(400).json({ msg: "Choose a supported quest distance." });
+        if (Object.hasOwn(body, "preferredQuestDistanceKm") && !(body.preferredQuestDistanceKm === null || [0.804672, 1.609344, 3.218688, 8.04672, 16.09344, 0.5, 1, 2, 5, 10, 25].includes(body.preferredQuestDistanceKm))) return res.status(400).json({ msg: "Choose a supported quest distance." });
         if (Object.hasOwn(body, "preferredMinimumRewardCents") && (!Number.isSafeInteger(body.preferredMinimumRewardCents) || body.preferredMinimumRewardCents < 0 || body.preferredMinimumRewardCents > 100_000)) return res.status(400).json({ msg: "Enter a minimum reward from $0 to $1,000." });
         if (Object.hasOwn(body, "preferredQuestCampusArea") && !(body.preferredQuestCampusArea === null || discovery.CAMPUS_REGIONS.includes(body.preferredQuestCampusArea))) return res.status(400).json({ msg: "Choose a supported quest campus area." });
-        if (Object.hasOwn(body, "questRecommendationsEnabled") && typeof body.questRecommendationsEnabled !== "boolean") return res.status(400).json({ msg: "Choose whether recommendations are enabled." });
+        if (Object.hasOwn(body, "preferredQuestSort") && !["recommended", "newest", "oldest", "highest-reward", "closest", "ending-soon"].includes(body.preferredQuestSort)) return res.status(400).json({ msg: "Choose a supported default quest sort." });
+        if (Object.hasOwn(body, "preferredTravelMode") && !["foot", "cycling", "driving"].includes(body.preferredTravelMode)) return res.status(400).json({ msg: "Choose a supported travel mode." });
+        if (Object.hasOwn(body, "distanceUnit") && !["miles", "kilometers"].includes(body.distanceUnit)) return res.status(400).json({ msg: "Choose miles or kilometers." });
+        if (Object.hasOwn(body, "mapAppearance") && !["match-theme", "standard", "dark", "satellite"].includes(body.mapAppearance)) return res.status(400).json({ msg: "Choose a supported map appearance." });
+        for (const key of ["followLocation", "showGpsAccuracy", "defaultLocationSharingEnabled"]) {
+            if (Object.hasOwn(body, key) && typeof body[key] !== "boolean") return res.status(400).json({ msg: "Review your navigation preferences and try again." });
+        }
         try {
             if (!await db.updateDiscoveryPreferences(req.auth, body)) return res.status(404).json({ msg: "Your account could not be found." });
             return res.json({ result: "success" });

@@ -24,6 +24,7 @@ import { classifyRoutingDistance, haversineDistanceKm, type RoutingBand } from "
 
 
 type TransportMode = "foot" | "driving" | "cycling";
+type NavigationPreferences = { preferredTravelMode: TransportMode; distanceUnit: "miles" | "kilometers"; followLocation: boolean; showGpsAccuracy: boolean; showRouteOverview: boolean };
 type PickupFix = { lat: number; lng: number; accuracy: number; heading: number | null; speed: number | null; at: number };
 type RouteGeometry = { points: L.LatLngTuple[]; distanceMeters: number; durationSeconds: number };
 
@@ -64,6 +65,11 @@ function formatRouteDuration(totalMinutes: number) {
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   return hours ? `${hours} hr${hours === 1 ? "" : "s"} ${minutes} min` : `${minutes} min`;
+}
+
+function formatDistance(miles: number, unit: NavigationPreferences["distanceUnit"]) {
+  const value = unit === "kilometers" ? Math.round(miles * 1.609344 * 10) / 10 : miles;
+  return `${value} ${unit === "kilometers" ? "km" : "mi"}`;
 }
 
 function retryAfterMilliseconds(value: string | null) {
@@ -154,6 +160,9 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   const [locationSyncError, setLocationSyncError] = useState("");
   const [followAcceptor, setFollowAcceptor] = useState(false);
   const [followLocation, setFollowLocation] = useState(true);
+  const [distanceUnit, setDistanceUnit] = useState<NavigationPreferences["distanceUnit"]>("miles");
+  const [showGpsAccuracy, setShowGpsAccuracy] = useState(true);
+  const [showRouteOverview, setShowRouteOverview] = useState(true);
   const [currentLocationResolved, setCurrentLocationResolved] = useState(false);
 
   const [directionsCollapsed, setDirectionsCollapsed] = useState(true);
@@ -209,6 +218,21 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   const permissionRevokedStop = useRef(false);
   const followLocationRef = useRef(followLocation);
   followLocationRef.current = followLocation;
+  useEffect(() => {
+    const apply = (value: Partial<NavigationPreferences>) => {
+      if (value.preferredTravelMode && ["foot", "cycling", "driving"].includes(value.preferredTravelMode)) setMode(value.preferredTravelMode);
+      if (value.distanceUnit === "miles" || value.distanceUnit === "kilometers") setDistanceUnit(value.distanceUnit);
+      if (typeof value.followLocation === "boolean") { setFollowLocation(value.followLocation); followLocationRef.current = value.followLocation; }
+      if (typeof value.showGpsAccuracy === "boolean") setShowGpsAccuracy(value.showGpsAccuracy);
+      if (typeof value.showRouteOverview === "boolean") setShowRouteOverview(value.showRouteOverview);
+    };
+    const controller = new AbortController();
+    apiFetch("/api/profile/discovery", { signal: controller.signal }).then(async response => response.ok ? response.json() : null)
+      .then(result => { if (!controller.signal.aborted && result?.data) apply(result.data); }).catch(() => {});
+    const listener = (event: Event) => apply((event as CustomEvent<Partial<NavigationPreferences>>).detail ?? {});
+    window.addEventListener("sq-notification-preferences", listener);
+    return () => { controller.abort(); window.removeEventListener("sq-notification-preferences", listener); };
+  }, []);
   const [deliveryMenuOpen, setDeliveryMenuOpen] = useState(false);
   const [privateNavigationEnabled, setPrivateNavigationEnabled] = useState(false);
   const deliveryMenuRef = useDismissible<HTMLDivElement>(deliveryMenuOpen, () => setDeliveryMenuOpen(false), "global-popover");
@@ -678,7 +702,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
         }).addTo(map);
       }
       originMarker.current?.setOpacity(isRequester && !sharedAcceptorFresh ? 0.58 : 1);
-      if (canRouteFromOwnLocation && currentPositionMetadata?.accuracy != null && isVisible) {
+      if (showGpsAccuracy && canRouteFromOwnLocation && currentPositionMetadata?.accuracy != null && isVisible) {
         if (accuracyCircle.current) {
           accuracyCircle.current.setLatLng(origin);
           accuracyCircle.current.setRadius(Math.min(currentPositionMetadata.accuracy, 500));
@@ -865,7 +889,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
         if (targetChanged) {
           followLocationRef.current = details.miles < 5;
           setFollowLocation(details.miles < 5);
-          map.fitBounds(L.latLngBounds(points), { padding: [36, 36], maxZoom: 16, animate: false });
+          if (showRouteOverview) map.fitBounds(L.latLngBounds(points), { padding: [36, 36], maxZoom: 16, animate: false });
         }
       } catch (error) {
         if (routeController.current !== controller || routeMap.current !== map) return;
@@ -915,7 +939,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
       const latest = latestRouteRequest.current;
       if (latest) void runRouteRequest(latest);
     }, waitMs);
-  }, [selectedRequest.id, selectedRequest.deliveryVersion, isDelivery, mode, currentUserLocation, currentPositionMetadata, sharedAcceptorLocation, sharedAcceptorFresh, isHelper, isRequester, canRouteFromOwnLocation, questStatus, routeDestination, trackingDropoff, routeBand, directionsRequested, directionsRequestVersion, showDistantAcceptor, acceptorInViewport]);
+  }, [selectedRequest.id, selectedRequest.deliveryVersion, isDelivery, mode, currentUserLocation, currentPositionMetadata, sharedAcceptorLocation, sharedAcceptorFresh, isHelper, isRequester, canRouteFromOwnLocation, questStatus, routeDestination, trackingDropoff, routeBand, directionsRequested, directionsRequestVersion, showDistantAcceptor, acceptorInViewport, showGpsAccuracy, showRouteOverview]);
   async function advanceQuest() {
     if (actionBusy || !isHelper) return;
     setStageError("");
@@ -1196,7 +1220,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
                     <p className="font-extrabold">~{formatRouteDuration(routeDetails.minutes)}</p>
 
 
-                    <p className="mt-0.5 text-xs text-slate-500">{routeDetails.miles} mi</p>
+                    <p className="mt-0.5 text-xs text-slate-500">{formatDistance(routeDetails.miles, distanceUnit)}</p>
 
 
                   </>
@@ -1383,7 +1407,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
                 requester={isRequester} helper={isHelper} currentKerb={currentKerb} now={countdownNow} onRefresh={onComplete}
                 onQuestUpdate={onQuestUpdate}
                 contact={participantContact} details={questDetails}
-                route={routeDetails ? { distance: `${routeDetails.miles} mi`, duration: formatRouteDuration(routeDetails.minutes), mode: mode === "foot" ? "Walking" : mode === "cycling" ? "Cycling" : "Driving" } : undefined}
+                route={routeDetails ? { distance: formatDistance(routeDetails.miles, distanceUnit), duration: formatRouteDuration(routeDetails.minutes), mode: mode === "foot" ? "Walking" : mode === "cycling" ? "Cycling" : "Driving" } : undefined}
                 getLocation={() => {
                   const fix = latestPickupFix.current;
                   if (!fix || Date.now() - fix.at > 30_000) return null;

@@ -296,7 +296,8 @@ html[data-theme="dark"] .people-search-field {
 html[data-theme="dark"] .people-search-field input { color: var(--sq-text); }
 html[data-theme="dark"] .people-search-field input::placeholder { color: var(--sq-text-muted); }
 html[data-theme="dark"] .explore-map { background: #172730; }
-html[data-theme="dark"] .leaflet-tile-pane { filter: brightness(.68) saturate(.72) hue-rotate(155deg); }
+html[data-theme="dark"] .leaflet-tile-pane { filter: none; }
+.leaflet-layer.sq-dark-map .leaflet-tile { filter: brightness(.68) saturate(.72) hue-rotate(155deg); }
 html[data-theme="dark"] .leaflet-marker-pane,
 html[data-theme="dark"] .leaflet-overlay-pane,
 html[data-theme="dark"] .leaflet-shadow-pane,
@@ -334,20 +335,8 @@ html[data-theme="dark"] .landing-page {
   background: #163b42;
 }
 html[data-theme="dark"] .landing-page .landing-object {
-  filter: drop-shadow(0 0 2px #e8f7ffb3) drop-shadow(0 12px 12px #06151db3);
+  filter: invert(1) drop-shadow(0 12px 12px #06151d80);
 }
-html[data-theme="dark"] .landing-bike-shadow,
-html[data-theme="dark"] .landing-laundry-shadow { fill: #071922; opacity: .38; }
-html[data-theme="dark"] .landing-bike-wheels { stroke: #f4f8ff; }
-html[data-theme="dark"] .landing-bike-frame { stroke: #44bdff; }
-html[data-theme="dark"] .landing-bike-grips { stroke: #ffd166; }
-html[data-theme="dark"] .landing-bike-hubs { fill: #ffd166; stroke: #102a3a; }
-html[data-theme="dark"] .landing-bike-chain { stroke: #f4f8ff; }
-html[data-theme="dark"] .landing-laundry-body { fill: #078ed5; stroke: #f4f8ff; }
-html[data-theme="dark"] .landing-laundry-ribs { stroke: #a9f2ff; }
-html[data-theme="dark"] .landing-laundry-clothes { stroke: #f4f8ff; }
-html[data-theme="dark"] .landing-laundry-rim { stroke: #f4f8ff; }
-html[data-theme="dark"] .landing-laundry-inner-rim { stroke: #a9f2ff; }
 html[data-theme="dark"] .landing-page .landing-subtitle,
 html[data-theme="dark"] .landing-page .landing-eyebrow,
 html[data-theme="dark"] .landing-page .landing-footer-note { color: #c1e4e4; }
@@ -536,6 +525,12 @@ html[data-theme="dark"] .mobile-sort-option { color: var(--sq-text); }
 html[data-theme="dark"] .mobile-sort-option[aria-checked="true"] { background: var(--sq-surface-selected); color: var(--sq-link); }
 html[data-theme="dark"] .active-quest-shell > header { background: var(--sq-surface); color: var(--sq-text); }
 html[data-theme="dark"] .active-quest-shell > .quest-route-map { background: #172730; }
+
+html[data-density="compact"] .mobile-quest-card { gap: .2rem .5rem; padding-block: .55rem; border-radius: 14px; }
+html[data-density="compact"] .mobile-quest-card > img,
+html[data-density="compact"] .mobile-quest-category-icon { width: 40px; height: 40px; border-radius: 11px; }
+html[data-density="compact"] .mobile-quest-copy strong { font-size: .92rem; }
+html[data-animations="off"] :is(button, a, [role="button"], [role="switch"]) { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 
 @media (prefers-reduced-motion: reduce) {
   .active-quest-shell > .quest-details-sheet { transition: none; }

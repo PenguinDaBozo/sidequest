@@ -36,8 +36,8 @@ export default function WalletPage() {
   }
 
   return <div className="mx-auto max-w-4xl">
-      <div className="rounded-2xl border border-[var(--sq-border)] bg-[var(--sq-surface-soft)] p-7 text-[var(--sq-text)] shadow-sm sm:p-9">
-        <div><p className="text-lg font-semibold text-[var(--sq-text-muted)] sm:text-xl">Total reward earned</p><p className="mt-1 text-5xl font-extrabold sm:text-6xl">${(totalConfirmedEarningsCents / 100).toFixed(2)}</p></div>
+      <div className="rounded-2xl bg-[#102A3A] p-7 text-white shadow-sm sm:p-9">
+        <div><p className="text-lg font-semibold text-white/75 sm:text-xl">Total reward earned</p><p className="mt-1 text-5xl font-extrabold sm:text-6xl">${(totalConfirmedEarningsCents / 100).toFixed(2)}</p></div>
       </div>
       <div className="mt-6 rounded-xl border border-[#BED8D4] bg-white p-5">
         <label className="block text-sm font-semibold">Preferred external payment method

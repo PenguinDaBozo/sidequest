@@ -152,25 +152,32 @@ export const mapRequests: Request[] = [
 export const categories = ["All", "Delivery", "Moving", "Home Help", "Tech", "Academic"];
 export const CAMBRIDGE_CENTER: L.LatLngTuple = [42.3604, -71.0942];
 
-export const MAP_TILE_URL =
-  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+const STREET_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+const SATELLITE_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+export const MAP_TILE_URL = STREET_TILE_URL;
 export const MAP_TILE_OPTIONS = { attribution: "Tiles &copy; Esri", maxZoom: 19 };
 export function attachThemeAwareMapTiles(map: L.Map) {
   let layer: L.TileLayer | null = null;
-  let activeTheme = "";
+  let activeStyle = "";
   const updateLayer = () => {
     const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-    if (theme === activeTheme) return;
+    let appearance = document.documentElement.dataset.mapAppearance;
+    if (!appearance) {
+      try { appearance = localStorage.getItem("sidequest-map-appearance") ?? "match-theme"; }
+      catch { appearance = "match-theme"; }
+    }
+    const darkTiles = appearance === "dark" || (appearance === "match-theme" && theme === "dark");
+    const style = (appearance === "satellite" ? "satellite" : "street") + (darkTiles ? "-dark" : "");
+    if (style === activeStyle) return;
     layer?.remove();
-    // Keep the reliable live street tiles in every palette. Darken the rendered
-    // tiles with CSS instead of swapping to a basemap service that may be unavailable.
-    layer = L.tileLayer(MAP_TILE_URL, MAP_TILE_OPTIONS).addTo(map);
-    const tiles = layer.getContainer();
-    if (tiles) tiles.classList.toggle("leaflet-theme-dark-tiles", theme === "dark");
-    activeTheme = theme;
+    const satellite = appearance === "satellite";
+    const attribution = satellite ? "Tiles &copy; Esri, Maxar, Earthstar Geographics" : "Tiles &copy; Esri";
+    layer = L.tileLayer(satellite ? SATELLITE_TILE_URL : STREET_TILE_URL, { attribution, maxZoom: 19 }).addTo(map);
+    layer.getContainer()?.classList.toggle("sq-dark-map", darkTiles);
+    activeStyle = style;
   };
   const observer = new MutationObserver(updateLayer);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-map-appearance"] });
   updateLayer();
   return () => {
     observer.disconnect();

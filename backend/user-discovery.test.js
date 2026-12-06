@@ -84,3 +84,25 @@ test("Mongo search ranks an exact username first, searches name prefixes, and pa
   assert.equal(secondPage.users.length, 2);
   assert.equal(secondPage.hasMore, false);
 });
+
+test("discovery preference updates accept partial settings and skip unchanged writes", async () => {
+  const userId = new ObjectId();
+  const user = { _id: userId, interests: ["Programming"], preferredQuestCategories: ["Tech"], notificationsQuestEnabled: true };
+  let writes = 0;
+  let writtenFields;
+  const db = Object.create(DBController.prototype);
+  db.users = {
+    async findOne() { return { ...user }; },
+    async updateOne(_query, update) { writes += 1; writtenFields = update.$set; return { matchedCount: 1 }; },
+  };
+
+  assert.equal(await db.updateDiscoveryPreferences({ userId: String(userId) }, { notificationsQuestEnabled: false }), true);
+  assert.equal(writes, 1);
+  assert.deepEqual(Object.keys(writtenFields).sort(), ["discoveryUpdatedAt", "notificationsQuestEnabled"]);
+
+  user.notificationsQuestEnabled = false;
+  assert.equal(await db.updateDiscoveryPreferences({ userId: String(userId) }, { notificationsQuestEnabled: false }), true);
+  assert.equal(writes, 1);
+  assert.equal(await db.updateDiscoveryPreferences({ userId: String(userId) }, { preferredTravelMode: "teleport" }), false);
+  assert.equal(writes, 1);
+});

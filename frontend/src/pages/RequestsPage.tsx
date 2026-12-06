@@ -8,8 +8,8 @@ import { isWithinMITCampus } from "../data/addressPolicy";
 
 type Props = { requests: Request[]; query: string; currentLocation: { lat: number; lng: number } | null; onViewQuest: (id: string | number) => void };
 type SortBy = "recommended" | "newest" | "oldest" | "highest-reward" | "highest-rating" | "closest" | "ending-soon";
-type QuestPreferences = { preferredQuestCategories: string[]; preferredQuestDistanceKm: number | null; preferredMinimumRewardCents: number; preferredQuestCampusArea: string | null; questRecommendationsEnabled: boolean };
-const defaultQuestPreferences: QuestPreferences = { preferredQuestCategories: [], preferredQuestDistanceKm: null, preferredMinimumRewardCents: 0, preferredQuestCampusArea: null, questRecommendationsEnabled: true };
+type QuestPreferences = { preferredQuestCategories: string[]; preferredQuestDistanceKm: number | null; preferredMinimumRewardCents: number; preferredQuestCampusArea: string | null; questRecommendationsEnabled: boolean; preferredQuestSort: SortBy; distanceUnit: "miles" | "kilometers" };
+const defaultQuestPreferences: QuestPreferences = { preferredQuestCategories: [], preferredQuestDistanceKm: null, preferredMinimumRewardCents: 0, preferredQuestCampusArea: null, questRecommendationsEnabled: true, preferredQuestSort: "recommended", distanceUnit: "miles" };
 
 function distanceKm(from: { lat: number; lng: number }, to: { lat: number; lng: number }) {
   const radians = (degrees: number) => degrees * Math.PI / 180;
@@ -21,6 +21,12 @@ function distanceKm(from: { lat: number; lng: number }, to: { lat: number; lng: 
 
 function distanceMiles(from: { lat: number; lng: number }, to: { lat: number; lng: number }) {
   return distanceKm(from, to) * 0.621371;
+}
+
+function rewardCents(request: Request) {
+  if (Number.isFinite(request.rewardCents)) return request.rewardCents as number;
+  const reward = Number.parseFloat(request.reward);
+  return Number.isFinite(reward) ? Math.round(reward * 100) : 0;
 }
 
 function countdownExpiration(request: Request): string | null {
@@ -47,7 +53,12 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
       .then(result => {
         if (controller.signal.aborted) return;
         const data = result?.data;
-        if (data) { setPreferences({ ...defaultQuestPreferences, ...data }); setPreferencesLoaded(true); }
+        if (data) {
+          const next = { ...defaultQuestPreferences, ...data };
+          setPreferences(next);
+          setSortBy(next.preferredQuestSort);
+          setPreferencesLoaded(true);
+        }
         else setPreferencesLoadError(true);
       })
       .catch(() => { if (!controller.signal.aborted) setPreferencesLoadError(true); });
@@ -58,7 +69,6 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
     const matching = requests.filter(request => (request.status ?? "open") === "open" && !request.expired && (category === "All" || request.category === category)
       && (!normalized || (request.title + " " + request.description + " " + request.location + " " + request.category).toLowerCase().includes(normalized)));
     const timestamp = (value?: string | null) => { const parsed = value ? Date.parse(value) : NaN; return Number.isFinite(parsed) ? parsed : null; };
-    const rewardCents = (request: Request) => request.rewardCents ?? Math.round((Number.parseFloat(request.reward) || 0) * 100);
     const distance = (request: Request) => currentLocation && request.lat != null && request.lng != null
       ? distanceKm(currentLocation, { lat: request.lat, lng: request.lng })
       : Infinity;
@@ -66,8 +76,6 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
       if (!preferences.questRecommendationsEnabled) return 0;
       let score = 0;
       if (preferences.preferredQuestCategories.includes(request.category)) score += 3;
-      const minimum = preferences.preferredMinimumRewardCents;
-      if (minimum > 0) score += 0.8 * Math.min(rewardCents(request) / minimum, 2) / 2;
       if (preferences.preferredQuestDistanceKm && Number.isFinite(distance(request))) {
         score += 0.8 * Math.max(0, 1 - distance(request) / preferences.preferredQuestDistanceKm);
       }
@@ -78,6 +86,7 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
           : address.toLocaleLowerCase("en-US").includes(preferences.preferredQuestCampusArea.toLocaleLowerCase("en-US"));
         if (matchesArea) score += 0.8;
       }
+      if (preferences.preferredMinimumRewardCents > 0 && rewardCents(request) >= preferences.preferredMinimumRewardCents) score += 0.5;
       return score;
     };
     const stableTie = (a: Request, b: Request) => String(a.id).localeCompare(String(b.id));
@@ -163,7 +172,7 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
       </button>)}</div>
       <div className="grid grid-cols-1 gap-5 py-6 sm:grid-cols-2 lg:grid-cols-3 desktop-quest-list">{items.map(request => <button key={request.id} onClick={() => onViewQuest(request.id)} className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-[#BED8D4] bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
         {request.imageUrl ? <img src={request.imageUrl} alt="" className="aspect-[16/9] w-full border-[6px] border-white object-cover" /> : <div className="quest-preview-art aspect-[16/9] w-full rounded-none border-[6px] border-white" aria-hidden="true"><span className="text-4xl">↗</span></div>}
-        <div className="flex flex-1 flex-col p-4"><div className="flex items-center justify-between gap-3"><h2 className="min-w-0 truncate font-extrabold">{request.title}</h2><span className="shrink-0 text-xs font-semibold text-slate-500">{currentLocation && request.lat != null && request.lng != null ? `${distanceMiles(currentLocation, { lat: request.lat, lng: request.lng }).toFixed(1)} mi away` : "Distance unavailable"}</span></div><span className="mt-1 text-xs text-slate-500">Posted by {request.poster}{request.requesterReviewCount ? <span className="ml-1 font-semibold text-slate-600"><span className="text-[#2081C3]">★</span> {request.requesterRating?.toFixed(1)} ({request.requesterReviewCount})</span> : <span className="ml-1">· No reviews yet</span>}</span><QuestCountdown expiresAt={countdownExpiration(request)} /><div className="mt-auto flex items-end justify-between border-t border-[#BED8D4] pt-3"><span className="text-lg font-extrabold text-[#2081C3]">${request.reward}</span><span className="text-xs font-semibold text-slate-500">View quest details →</span></div></div>
+        <div className="flex flex-1 flex-col p-4"><div className="flex items-center justify-between gap-3"><h2 className="min-w-0 truncate font-extrabold">{request.title}</h2><span className="shrink-0 text-xs font-semibold text-slate-500">{currentLocation && request.lat != null && request.lng != null ? preferences.distanceUnit === "kilometers" ? `${distanceKm(currentLocation, { lat: request.lat, lng: request.lng }).toFixed(1)} km away` : `${distanceMiles(currentLocation, { lat: request.lat, lng: request.lng }).toFixed(1)} mi away` : "Distance unavailable"}</span></div><span className="mt-1 text-xs text-slate-500">Posted by {request.poster}{request.requesterReviewCount ? <span className="ml-1 font-semibold text-slate-600"><span className="text-[#2081C3]">★</span> {request.requesterRating?.toFixed(1)} ({request.requesterReviewCount})</span> : <span className="ml-1">· No reviews yet</span>}</span><QuestCountdown expiresAt={countdownExpiration(request)} /><div className="mt-auto flex items-end justify-between border-t border-[#BED8D4] pt-3"><span className="text-lg font-extrabold text-[#2081C3]">${request.reward}</span><span className="text-xs font-semibold text-slate-500">View quest details →</span></div></div>
       </button>)}</div></>}
     </div>
     {sortSheetOpen && <div className="mobile-sort-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSortSheetOpen(false); }}>

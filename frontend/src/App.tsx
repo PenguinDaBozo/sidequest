@@ -29,6 +29,15 @@ import { broadcastAuthLogout } from "./authSession";
 type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq" | "terms" | "privacy";
 type UserSuggestion = { kerb: string; name: string; pfp?: string | null; rating: number | null };
 type Coordinates = { lat: number; lng: number } | null;
+type NotificationPreferences = { notificationsQuestEnabled: boolean; notificationsMessagesEnabled: boolean; notificationsPaymentsEnabled: boolean; notificationsReviewsEnabled: boolean };
+const defaultNotificationPreferences: NotificationPreferences = { notificationsQuestEnabled: true, notificationsMessagesEnabled: true, notificationsPaymentsEnabled: true, notificationsReviewsEnabled: true };
+function notificationEnabled(type: string | undefined, preferences: NotificationPreferences) {
+  if (type === "message") return preferences.notificationsMessagesEnabled;
+  if (type?.startsWith("review_") || type === "review_eligible") return preferences.notificationsReviewsEnabled;
+  if (type?.includes("payment") || type === "awaiting_payment" || type === "completed") return preferences.notificationsPaymentsEnabled;
+  if (type === "quest_moderation" || type === "delivery" || type?.includes("quest")) return preferences.notificationsQuestEnabled;
+  return true;
+}
 const PAGE_NAMES = new Set<Page>(["map", "requests", "active", "profile", "my-quests", "admin", "users", "wallet", "settings", "help", "faq", "terms", "privacy"]);
 
 function selectedDropoffCoordinates(): Coordinates {
@@ -91,6 +100,7 @@ export default function App() {
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [showAllNotifications, setShowAllNotifications] = useState(false);
   const [notifications, setNotifications] = useState<{ _id: string; type?: string; title: string; message: string; createdAt: string; readAt?: string | null; requestId?: string }[]>([]);
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(defaultNotificationPreferences);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const notificationTriggerRef = useRef<HTMLButtonElement>(null);
   const chatTriggerRef = useRef<HTMLButtonElement>(null);
@@ -372,6 +382,30 @@ export default function App() {
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [isLoggedIn]);
 
+  useEffect(() => {
+    if (!isLoggedIn) { setNotificationPreferences(defaultNotificationPreferences); return; }
+    const controller = new AbortController();
+    apiFetch("/api/profile/discovery", { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (controller.signal.aborted || !result?.data) return;
+        setNotificationPreferences({ ...defaultNotificationPreferences, ...result.data });
+        const appearance = result.data.mapAppearance ?? "match-theme";
+        document.documentElement.dataset.mapAppearance = appearance;
+        try { localStorage.setItem("sidequest-map-appearance", appearance); } catch { /* The account preference still applies in this session. */ }
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [isLoggedIn]);
+
+  useEffect(() => {
+    const updatePreferences = (event: Event) => {
+      const detail = (event as CustomEvent<Partial<NotificationPreferences>>).detail;
+      if (detail) setNotificationPreferences(current => ({ ...current, ...detail }));
+    };
+    window.addEventListener("sq-notification-preferences", updatePreferences);
+    return () => window.removeEventListener("sq-notification-preferences", updatePreferences);
+  }, []);
+
   function navigate(next: Page) {
     if (next !== "users") setUserProfileKerb("");
     setPage(next);
@@ -453,6 +487,8 @@ export default function App() {
     return <SignIn authIssue={authIssue} />;
   }
 
+  const visibleNotifications = notifications.filter(item => notificationEnabled(item.type, notificationPreferences));
+
   return (
     <div className={`app-shell min-h-screen bg-[#F7F9F9] text-[#102A3A] ${showMobileNavigation ? "app-shell--mobile-nav" : ""}`}>
       <header className={`relative z-50 h-16 border-b ${compactQuestHeader ? "hidden border-neutral-200 bg-white lg:block" : "border-[#BED8D4] bg-[#F7F9F9]"}`}>
@@ -465,7 +501,7 @@ export default function App() {
           >
             <Icon name="menu" size={21} />
           </button>
-          <button type="button" onClick={() => navigate("requests")} aria-label="SideQuest home" className="shrink-0 rounded text-[18px] font-black tracking-[-0.8px] text-[#102A3A] hover:text-[#08679e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">sidequest.</button>
+          <button type="button" onClick={() => navigate("requests")} aria-label="SideQuest home" className="shrink-0 rounded text-[18px] font-black tracking-[-0.8px] text-[#102A3A] hover:text-[#08679e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">sidequest</button>
           {!compactQuestHeader && <nav className="desktop-primary-nav" aria-label="Main navigation">
             {([{ id: "requests", label: "Explore" }, { id: "map", label: "Map" }, { id: "my-quests", label: "My quests" }] as const).map(item => <button key={item.id} type="button" onClick={() => navigate(item.id)} aria-current={page === item.id ? "page" : undefined}>{item.label}</button>)}
           </nav>}
@@ -516,7 +552,7 @@ export default function App() {
 
           <button ref={notificationTriggerRef} onClick={() => { const nextOpen = !notificationOpen; setNotificationOpen(nextOpen); if (nextOpen) setChatOpen(false); }} className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md text-slate-600 transition hover:bg-[#BED8D4]/30" aria-label="Notifications" aria-expanded={notificationOpen}>
             <Icon name="bell" size={19} />
-            {notifications.some(item => !item.readAt) && <span className="absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-[#F7F9F9] bg-[#63D2FF]" />}
+            {visibleNotifications.some(item => !item.readAt) && <span className="absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-[#F7F9F9] bg-[#63D2FF]" />}
           </button>
           <button ref={chatTriggerRef} type="button" aria-label={chatOpen ? "Close chat" : "Open chat"} title="Messages" onClick={() => {
             const nextOpen = !chatOpen;
@@ -542,8 +578,8 @@ export default function App() {
       </header>
       {questSubmissionNotice && <p role="status" className="fixed right-4 top-20 z-[90] max-w-sm rounded-lg border border-[#BED8D4] bg-white px-4 py-3 text-sm font-semibold text-[#102A3A] shadow-lg">{questSubmissionNotice}<button type="button" className="ml-3 text-[#08679e] underline" onClick={() => setQuestSubmissionNotice("")}>Dismiss</button></p>}
       {notificationOpen && <section ref={notificationPanelRef} aria-label="Notifications" className="fixed right-4 top-[72px] z-[90] max-h-[min(78vh,620px)] w-[min(420px,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-[#BED8D4] bg-white p-5 shadow-xl">
-        <div className="mb-3 flex items-center justify-between border-b border-[#D8DEDE] pb-4"><h2 className="text-xl font-bold">Notifications</h2><button type="button" onClick={() => { setNotifications(current => current.map(item => ({ ...item, readAt: item.readAt ?? new Date().toISOString() }))); notifications.filter(item => !item.readAt).forEach(item => { void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" }); }); }} disabled={!notifications.some(item => !item.readAt)} className="text-sm font-semibold text-[#496A9A] disabled:opacity-50">Mark all as read</button></div>
-        {!notifications.length ? <p className="py-5 text-center text-sm text-slate-500">No updates yet.</p> : <div className="divide-y divide-[#D8DEDE]">{(showAllNotifications ? notifications : notifications.slice(0, 3)).map(item => <button key={item._id} type="button" onClick={() => {
+        <div className="mb-3 flex items-center justify-between border-b border-[#D8DEDE] pb-4"><h2 className="text-xl font-bold">Notifications</h2><button type="button" onClick={() => { const ids = new Set(visibleNotifications.map(item => item._id)); setNotifications(current => current.map(item => ids.has(item._id) ? { ...item, readAt: item.readAt ?? new Date().toISOString() } : item)); visibleNotifications.filter(item => !item.readAt).forEach(item => { void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" }); }); }} disabled={!visibleNotifications.some(item => !item.readAt)} className="text-sm font-semibold text-[#496A9A] disabled:opacity-50">Mark all as read</button></div>
+        {!visibleNotifications.length ? <p className="py-5 text-center text-sm text-slate-500">No updates yet.</p> : <div className="divide-y divide-[#D8DEDE]">{(showAllNotifications ? visibleNotifications : visibleNotifications.slice(0, 3)).map(item => <button key={item._id} type="button" onClick={() => {
           if (!item.readAt) {
             setNotifications(current => current.map(entry => entry._id === item._id ? { ...entry, readAt: new Date().toISOString() } : entry));
             void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" });
@@ -551,7 +587,7 @@ export default function App() {
           setNotificationOpen(false);
           if (item.requestId) navigateQuest(item.requestId);
         }} className={`block w-full px-1 py-5 text-left ${item.readAt ? "opacity-70" : ""}`}><span className="flex items-start gap-4"><span className="mt-1 text-[#496A9A]"><Icon name={item.type === "payment" ? "wallet" : item.type === "message" ? "chat" : "check"} size={23} /></span><span className="min-w-0 flex-1"><strong className="block text-base">{item.title}</strong><span className="mt-1 block text-sm text-slate-600">{item.message}</span><time className="mt-1 block text-sm text-slate-500">{new Date(item.createdAt).toLocaleString()}</time></span><span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${item.readAt ? "bg-transparent" : "bg-[#496A9A]"}`} /></span></button>)}</div>}
-        {notifications.length > 3 && <button type="button" onClick={() => setShowAllNotifications(value => !value)} className="w-full pt-4 text-center font-bold text-[#496A9A]">{showAllNotifications ? "Show fewer notifications" : "View all notifications"}</button>}
+        {visibleNotifications.length > 3 && <button type="button" onClick={() => setShowAllNotifications(value => !value)} className="w-full pt-4 text-center font-bold text-[#496A9A]">{showAllNotifications ? "Show fewer notifications" : "View all notifications"}</button>}
       </section>}
       {dropoffOpen && <DropoffPicker onClose={() => { setDropoffOpen(false); setDropoffAddress(localStorage.getItem("sidequest-default-dropoff") || "Current location"); setDropoffCoordinates(selectedDropoffCoordinates()); }} onSelectAddress={(address: SavedAddress | null) => { setDropoffAddress(address?.address ?? "Current location"); setDropoffCoordinates(address && Number.isFinite(address.lat) && Number.isFinite(address.lng) ? { lat: address.lat!, lng: address.lng! } : null); }} />}
       {feedbackOpen && <FeedbackDialog onClose={() => setFeedbackOpen(false)} />}
@@ -674,7 +710,7 @@ export default function App() {
 
 {page === "requests" && <RequestsPage requests={requests} query={query} currentLocation={dropoffCoordinates} onViewQuest={navigateQuest} />}
 
-{(page === "wallet" || page === "settings") && <SettingsPage key={page} initialTab={page === "wallet" ? "payment" : "personalization"} />}
+{(page === "wallet" || page === "settings") && <SettingsPage key={page} initialTab={page === "wallet" ? "payment" : undefined} onSignOut={() => void signOut()} />}
 {(page === "help" || page === "faq") && <SupportPage page={page} onNavigate={navigate} onFeedback={() => setFeedbackOpen(true)} />}
 {(page === "terms" || page === "privacy") && <LegalPage page={page} onNavigate={navigate} />}
 

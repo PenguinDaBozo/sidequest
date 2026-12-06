@@ -1664,30 +1664,61 @@ class DBController {
 
     async updateDiscoveryPreferences(actor, preferences) {
         const identity = actorIdentity(actor);
-        const { interests, campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled } = preferences;
-        const { preferredQuestCategories, preferredQuestDistanceKm, preferredMinimumRewardCents, preferredQuestCampusArea, questRecommendationsEnabled } = preferences;
-        if (!schemas.objectId(identity.userId) || !Array.isArray(interests) || interests.length > 10 || interests.some(item => !INTERESTS.includes(item))
-            || !(campusRegion === null || CAMPUS_REGIONS.includes(campusRegion))
-            || typeof personalizedRecommendationsEnabled !== "boolean" || typeof publicDiscoveryEnabled !== "boolean"
-            || (preferredQuestCategories !== undefined && (!Array.isArray(preferredQuestCategories) || preferredQuestCategories.length > QUEST_CATEGORIES.length || preferredQuestCategories.some(item => !QUEST_CATEGORIES.includes(item))))
-            || (preferredQuestDistanceKm !== undefined && !(preferredQuestDistanceKm === null || [0.5, 1, 2, 5, 10, 25].includes(preferredQuestDistanceKm)))
-            || (preferredMinimumRewardCents !== undefined && (!Number.isSafeInteger(preferredMinimumRewardCents) || preferredMinimumRewardCents < 0 || preferredMinimumRewardCents > 100_000))
-            || (preferredQuestCampusArea !== undefined && !(preferredQuestCampusArea === null || CAMPUS_REGIONS.includes(preferredQuestCampusArea)))
-            || (questRecommendationsEnabled !== undefined && typeof questRecommendationsEnabled !== "boolean")) return false;
-        const set = { interests: [...new Set(interests)], campusRegion, personalizedRecommendationsEnabled, publicDiscoveryEnabled, discoveryUpdatedAt: new Date() };
-        if (preferredQuestCategories !== undefined) set.preferredQuestCategories = [...new Set(preferredQuestCategories)];
-        if (preferredQuestDistanceKm !== undefined) set.preferredQuestDistanceKm = preferredQuestDistanceKm;
-        if (preferredMinimumRewardCents !== undefined) set.preferredMinimumRewardCents = preferredMinimumRewardCents;
-        if (preferredQuestCampusArea !== undefined) set.preferredQuestCampusArea = preferredQuestCampusArea;
-        if (questRecommendationsEnabled !== undefined) set.questRecommendationsEnabled = questRecommendationsEnabled;
-        const result = await this.users.updateOne({ _id: new ObjectId(identity.userId) }, { $set: set });
+        if (!schemas.objectId(identity.userId) || !preferences || typeof preferences !== "object" || Array.isArray(preferences)) return false;
+        const userId = new ObjectId(identity.userId);
+        const user = await this.users.findOne({ _id: userId }, { projection: {
+            interests: 1, campusRegion: 1, personalizedRecommendationsEnabled: 1, publicDiscoveryEnabled: 1,
+            preferredQuestCategories: 1, preferredQuestDistanceKm: 1, preferredMinimumRewardCents: 1,
+            preferredQuestCampusArea: 1, questRecommendationsEnabled: 1, preferredQuestSort: 1,
+            preferredTravelMode: 1, distanceUnit: 1, mapAppearance: 1, followLocation: 1,
+            showGpsAccuracy: 1, showRouteOverview: 1, defaultLocationSharingEnabled: 1, notificationsQuestEnabled: 1,
+            notificationsMessagesEnabled: 1, notificationsPaymentsEnabled: 1, notificationsReviewsEnabled: 1,
+        } });
+        if (!user) return false;
+        const allowed = [
+            "interests", "campusRegion", "personalizedRecommendationsEnabled", "publicDiscoveryEnabled",
+            "preferredQuestCategories", "preferredQuestDistanceKm", "preferredMinimumRewardCents",
+            "preferredQuestCampusArea", "questRecommendationsEnabled", "preferredQuestSort",
+            "preferredTravelMode", "distanceUnit", "mapAppearance", "followLocation",
+            "showGpsAccuracy", "showRouteOverview", "defaultLocationSharingEnabled", "notificationsQuestEnabled",
+            "notificationsMessagesEnabled", "notificationsPaymentsEnabled", "notificationsReviewsEnabled",
+        ];
+        if (Object.keys(preferences).some(key => !allowed.includes(key))) return false;
+        const value = key => Object.hasOwn(preferences, key) ? preferences[key] : undefined;
+        const interests = value("interests");
+        const categories = value("preferredQuestCategories");
+        const distance = value("preferredQuestDistanceKm");
+        const minReward = value("preferredMinimumRewardCents");
+        const area = value("preferredQuestCampusArea");
+        if ((interests !== undefined && (!Array.isArray(interests) || interests.length > 10 || interests.some(item => !INTERESTS.includes(item))))
+            || (Object.hasOwn(preferences, "campusRegion") && !(preferences.campusRegion === null || CAMPUS_REGIONS.includes(preferences.campusRegion)))
+            || (categories !== undefined && (!Array.isArray(categories) || categories.length > QUEST_CATEGORIES.length || categories.some(item => !QUEST_CATEGORIES.includes(item))))
+            || (distance !== undefined && !(distance === null || [0.804672, 1.609344, 3.218688, 8.04672, 16.09344, 0.5, 1, 2, 5, 10, 25].includes(distance)))
+            || (minReward !== undefined && (!Number.isSafeInteger(minReward) || minReward < 0 || minReward > 100_000))
+            || (area !== undefined && !(area === null || CAMPUS_REGIONS.includes(area)))
+            || (value("preferredQuestSort") !== undefined && !["recommended", "newest", "oldest", "highest-reward", "closest", "ending-soon"].includes(value("preferredQuestSort")))
+            || (value("preferredTravelMode") !== undefined && !["foot", "cycling", "driving"].includes(value("preferredTravelMode")))
+            || (value("distanceUnit") !== undefined && !["miles", "kilometers"].includes(value("distanceUnit")))
+            || (value("mapAppearance") !== undefined && !["match-theme", "standard", "dark", "satellite"].includes(value("mapAppearance")))
+            || ["personalizedRecommendationsEnabled", "publicDiscoveryEnabled", "questRecommendationsEnabled", "followLocation", "showGpsAccuracy", "showRouteOverview", "defaultLocationSharingEnabled", "notificationsQuestEnabled", "notificationsMessagesEnabled", "notificationsPaymentsEnabled", "notificationsReviewsEnabled"].some(key => value(key) !== undefined && typeof value(key) !== "boolean")) return false;
+        const set = {};
+        for (const key of allowed) {
+            if (!Object.hasOwn(preferences, key)) continue;
+            let next = preferences[key];
+            if (key === "interests" || key === "preferredQuestCategories") next = [...new Set(next)];
+            const current = user[key] ?? (key === "interests" || key === "preferredQuestCategories" ? [] : undefined);
+            if (JSON.stringify(current) !== JSON.stringify(next)) set[key] = next;
+        }
+        if (!Object.keys(set).length) return true;
+        set.discoveryUpdatedAt = new Date();
+        const result = await this.users.updateOne({ _id: userId }, { $set: set });
         return result.matchedCount === 1;
     }
 
     async getDiscoveryPreferences(actor) {
         const identity = actorIdentity(actor);
         if (!schemas.objectId(identity.userId)) return null;
-        const user = await this.users.findOne({ _id: new ObjectId(identity.userId) }, { projection: { interests: 1, campusRegion: 1, personalizedRecommendationsEnabled: 1, publicDiscoveryEnabled: 1, preferredQuestCategories: 1, preferredQuestDistanceKm: 1, preferredMinimumRewardCents: 1, preferredQuestCampusArea: 1, questRecommendationsEnabled: 1 } });
+        const user = await this.users.findOne({ _id: new ObjectId(identity.userId) }, { projection: { interests: 1, campusRegion: 1, personalizedRecommendationsEnabled: 1, publicDiscoveryEnabled: 1, preferredQuestCategories: 1, preferredQuestDistanceKm: 1, preferredMinimumRewardCents: 1, preferredQuestCampusArea: 1, questRecommendationsEnabled: 1, preferredQuestSort: 1, preferredTravelMode: 1, distanceUnit: 1, mapAppearance: 1, followLocation: 1, showGpsAccuracy: 1, showRouteOverview: 1, defaultLocationSharingEnabled: 1, notificationsQuestEnabled: 1, notificationsMessagesEnabled: 1, notificationsPaymentsEnabled: 1, notificationsReviewsEnabled: 1 } });
         return user ? {
             interests: user.interests ?? [],
             campusRegion: user.campusRegion ?? null,
@@ -1698,6 +1729,18 @@ class DBController {
             preferredMinimumRewardCents: Number.isSafeInteger(user.preferredMinimumRewardCents) ? user.preferredMinimumRewardCents : 0,
             preferredQuestCampusArea: user.preferredQuestCampusArea ?? null,
             questRecommendationsEnabled: user.questRecommendationsEnabled !== false,
+            preferredQuestSort: ["recommended", "newest", "oldest", "highest-reward", "closest", "ending-soon"].includes(user.preferredQuestSort) ? user.preferredQuestSort : "recommended",
+            preferredTravelMode: ["foot", "cycling", "driving"].includes(user.preferredTravelMode) ? user.preferredTravelMode : "foot",
+            distanceUnit: user.distanceUnit === "kilometers" ? "kilometers" : "miles",
+            mapAppearance: ["match-theme", "standard", "dark", "satellite"].includes(user.mapAppearance) ? user.mapAppearance : "match-theme",
+            followLocation: user.followLocation !== false,
+            showGpsAccuracy: user.showGpsAccuracy !== false,
+            showRouteOverview: user.showRouteOverview !== false,
+            defaultLocationSharingEnabled: user.defaultLocationSharingEnabled === true,
+            notificationsQuestEnabled: user.notificationsQuestEnabled !== false,
+            notificationsMessagesEnabled: user.notificationsMessagesEnabled !== false,
+            notificationsPaymentsEnabled: user.notificationsPaymentsEnabled !== false,
+            notificationsReviewsEnabled: user.notificationsReviewsEnabled !== false,
         } : null;
     }
 
