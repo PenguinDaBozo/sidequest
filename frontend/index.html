@@ -10,25 +10,13 @@
         const root = document.documentElement;
         const mode = localStorage.getItem("sidequest-theme-mode") || localStorage.getItem("sidequest-theme") || "light";
         root.dataset.theme = mode === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : mode === "dark" ? "dark" : "light";
-        const colorTheme = localStorage.getItem("sidequest-color-theme");
-        root.dataset.colorTheme = ["ocean", "lavender", "forest", "sunset"].includes(colorTheme || "") ? colorTheme : "ocean";
-        const accent = localStorage.getItem("sidequest-accent") || "default";
+        const legacyTheme = localStorage.getItem("sidequest-color-theme");
+        const storedAccent = localStorage.getItem("sidequest-accent");
+        const accents = ["default", "crimson", "ocean", "purple", "forest", "sunset", "graphite"];
+        const legacyAccent = legacyTheme === "lavender" ? "purple" : legacyTheme;
+        const accent = accents.includes(storedAccent || "") ? storedAccent : accents.includes(legacyAccent || "") ? legacyAccent : "default";
         root.dataset.accent = accent;
-        const accents = {
-          default: ["#08679e", "#075785", "#08679e", "#2081c3"],
-          crimson: ["#a31f34", "#85192a", "#921b2f", "#c64f62"],
-          ocean: ["#087da6", "#066686", "#087da6", "#39a3c5"],
-          purple: ["#7046a5", "#5a3789", "#654091", "#9d7ad1"],
-          forest: ["#39734c", "#2d5c3c", "#316641", "#70ad7f"],
-          sunset: ["#bd5b31", "#994522", "#a34b29", "#dd8158"],
-          graphite: ["#48545e", "#37414a", "#3d4852", "#7a8792"],
-        };
-        const selected = accents[accent] || accents.default;
-        root.style.setProperty("--sq-brand", selected[0]);
-        root.style.setProperty("--sq-brand-hover", selected[1]);
-        root.style.setProperty("--sq-link", selected[2]);
-        root.style.setProperty("--sq-focus", selected[3]);
-        root.style.setProperty("--sq-surface-selected", selected[0] + "1A");
+        root.dataset.colorTheme = accent === "purple" ? "lavender" : accent;
         root.dataset.density = localStorage.getItem("sidequest-density") === "compact" ? "compact" : "comfortable";
         root.dataset.animations = localStorage.getItem("sidequest-animations") === "off" || matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "on";
         root.dataset.mapAppearance = localStorage.getItem("sidequest-map-appearance") || "match-theme";
