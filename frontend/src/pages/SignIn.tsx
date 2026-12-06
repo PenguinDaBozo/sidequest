@@ -1,61 +1,7 @@
 import { useEffect, useState } from "react";
-import { accentOptions, applyAccent, type AccentId, type ThemeMode } from "../data/appearance";
 import "./SignIn.css";
 
 let authNavigationStarted = false;
-
-function AppearanceControl() {
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    try {
-      const value = localStorage.getItem("sidequest-theme-mode") ?? localStorage.getItem("sidequest-theme");
-      return value === "dark" || value === "system" ? value : "light";
-    } catch { return "light"; }
-  });
-  const [accent, setAccent] = useState<AccentId>(() => {
-    try {
-      const value = localStorage.getItem("sidequest-accent");
-      return accentOptions.some(option => option.id === value) ? value as AccentId : "default";
-    } catch { return "default"; }
-  });
-
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const updateTheme = () => {
-      document.documentElement.dataset.theme = themeMode === "system" ? media.matches ? "dark" : "light" : themeMode;
-      try { localStorage.setItem("sidequest-theme-mode", themeMode); } catch { /* The selected mode still applies for this visit. */ }
-    };
-    updateTheme();
-    if (themeMode !== "system") return;
-    media.addEventListener("change", updateTheme);
-    return () => media.removeEventListener("change", updateTheme);
-  }, [themeMode]);
-
-  useEffect(() => {
-    applyAccent(document.documentElement, accent);
-    try { localStorage.setItem("sidequest-accent", accent); } catch { /* The selected accent still applies for this visit. */ }
-  }, [accent]);
-
-  return (
-    <details className="landing-appearance">
-      <summary>Appearance</summary>
-      <div className="landing-appearance-panel">
-        <fieldset>
-          <legend>Theme</legend>
-          <div className="landing-theme-options">
-            {(["light", "dark", "system"] as const).map(mode => <button key={mode} type="button" aria-pressed={themeMode === mode} onClick={() => setThemeMode(mode)}>{mode === "system" ? "System" : mode === "light" ? "Light" : "Dark"}</button>)}
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend>Accent color</legend>
-          <div className="landing-accent-options">
-            {accentOptions.map(option => <button key={option.id} type="button" aria-label={option.label} aria-pressed={accent === option.id} title={option.label} onClick={() => setAccent(option.id)} style={{ backgroundColor: option.color }}>{accent === option.id ? "✓" : ""}</button>)}
-          </div>
-          <p className="landing-accent-label">{accentOptions.find(option => option.id === accent)?.label}</p>
-        </fieldset>
-      </div>
-    </details>
-  );
-}
 
 function AuthStartLink({ className, children }: { className: string; children: string }) {
   const [starting, setStarting] = useState(false);
@@ -133,7 +79,6 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
           <span className="landing-brand-mark" aria-hidden="true">→</span><span>sidequest</span>
         </a>
         <div className="landing-header-actions">
-          <AppearanceControl />
           <AuthStartLink className="landing-header-login">Sign in</AuthStartLink>
         </div>
       </header>
