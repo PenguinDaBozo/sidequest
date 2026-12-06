@@ -518,9 +518,6 @@ export default function App() {
             <Icon name="menu" size={21} />
           </button>
           <button type="button" onClick={() => navigate("map")} aria-label="SideQuest map" className="shrink-0 rounded text-[18px] font-black tracking-[-0.8px] text-[#102A3A] hover:text-[#08679e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">sidequest</button>
-          {!compactQuestHeader && <nav className="desktop-primary-nav" aria-label="Main navigation">
-            {([{ id: "requests", label: "Explore" }, { id: "map", label: "Map" }, { id: "my-quests", label: "My quests" }] as const).map(item => <button key={item.id} type="button" onClick={() => navigate(item.id)} aria-current={page === item.id ? "page" : undefined}>{item.label}</button>)}
-          </nav>}
           {!compactQuestHeader && <button onClick={() => setDropoffOpen(true)}
             className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-2 py-2 text-sm font-semibold text-[#102A3A] hover:bg-[#BED8D4]/30 sm:flex"
             aria-label="Choose drop-off address">

@@ -675,7 +675,6 @@ html[data-animations="off"] :is(button, a, [role="button"], [role="switch"]) { s
 /* Shared workspace surfaces and navigation. */
 .app-shell { background: var(--sq-page); color: var(--sq-text); }
 .app-shell > header { background: var(--sq-surface); border-color: var(--sq-border); }
-.desktop-primary-nav { display: none; }
 .workspace-tabs {
   margin-bottom: 1rem;
   gap: .25rem;
@@ -707,26 +706,6 @@ html[data-animations="off"] :is(button, a, [role="button"], [role="switch"]) { s
     font-size: clamp(1.65rem, 3vw, 2.35rem);
     font-weight: 800;
     letter-spacing: -.035em;
-  }
-}
-@media (min-width: 1200px) {
-  .desktop-primary-nav {
-    display: flex;
-    gap: .2rem;
-    flex: none;
-  }
-  .desktop-primary-nav > button {
-    min-height: 40px;
-    padding-inline: .75rem;
-    border-radius: .65rem;
-    color: var(--sq-text-muted);
-    font-size: .875rem;
-    font-weight: 700;
-  }
-  .desktop-primary-nav > button:hover,
-  .desktop-primary-nav > button[aria-current="page"] {
-    background: var(--sq-surface-selected);
-    color: var(--sq-link);
   }
 }
 @media (max-width: 640px) {
