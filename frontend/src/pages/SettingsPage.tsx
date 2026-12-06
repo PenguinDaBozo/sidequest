@@ -4,7 +4,7 @@ import { apiFetch } from "../api";
 import { categories } from "../data/requests";
 import Icon, { type IconName } from "../components/Icon";
 
-type SettingsTab = "account" | "appearance" | "personalization" | "notifications" | "maps" | "privacy" | "support" | "legal" | "payment";
+type SettingsTab = "account" | "appearance" | "personalization" | "notifications" | "maps" | "privacy" | "support" | "payment";
 type ThemeMode = "light" | "dark" | "system";
 type AccentId = "default" | "crimson" | "ocean" | "purple" | "forest" | "sunset" | "graphite";
 const sections: { id: SettingsTab; label: string; description: string; icon: IconName }[] = [
@@ -15,7 +15,6 @@ const sections: { id: SettingsTab; label: string; description: string; icon: Ico
   { id: "maps", label: "Maps & Navigation", description: "Route, map, and distance settings", icon: "map" },
   { id: "privacy", label: "Privacy & Safety", description: "Profile discovery and recommendations", icon: "settings" },
   { id: "support", label: "Help & Support", description: "Get help with SideQuest", icon: "chat" },
-  { id: "legal", label: "Legal", description: "Terms and privacy information", icon: "book" },
   { id: "payment", label: "Payment", description: "Payment method and instructions", icon: "wallet" },
 ];
 const accentOptions: { id: AccentId; label: string; color: string; hover: string; link: string; focus: string }[] = [
@@ -216,7 +215,6 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
           </div>}</section>}
 
           {tab === "support" && <section><h2 className="text-xl font-bold">Help & Support</h2><div className="mt-5 grid gap-3 sm:grid-cols-2"><a href="/app?page=help" className="flex min-h-14 items-center justify-between rounded-lg border border-[#BED8D4] px-4 font-semibold hover:bg-[#EAF3F2]">Help center<Icon name="chevron" /></a><a href="/app?page=faq" className="flex min-h-14 items-center justify-between rounded-lg border border-[#BED8D4] px-4 font-semibold hover:bg-[#EAF3F2]">Frequently asked questions<Icon name="chevron" /></a></div></section>}
-          {tab === "legal" && <section><h2 className="text-xl font-bold">Legal</h2><div className="mt-5 grid gap-3 sm:grid-cols-2"><a href="/terms" className="flex min-h-14 items-center justify-between rounded-lg border border-[#BED8D4] px-4 font-semibold hover:bg-[#EAF3F2]">Terms and Conditions<Icon name="chevron" /></a><a href="/privacy" className="flex min-h-14 items-center justify-between rounded-lg border border-[#BED8D4] px-4 font-semibold hover:bg-[#EAF3F2]">Privacy Policy<Icon name="chevron" /></a></div></section>}
           {tab === "payment" && <WalletPage />}
 
           <div className="mt-8 hidden border-t border-[#BED8D4] pt-5 md:block"><button type="button" onClick={() => onSignOut?.()} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-600 hover:bg-[#EAF3F2]">Sign out</button></div>
