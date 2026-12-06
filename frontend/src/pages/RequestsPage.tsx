@@ -8,8 +8,8 @@ import { isWithinMITCampus } from "../data/addressPolicy";
 
 type Props = { requests: Request[]; query: string; currentLocation: { lat: number; lng: number } | null; onViewQuest: (id: string | number) => void };
 type SortBy = "recommended" | "newest" | "oldest" | "highest-reward" | "highest-rating" | "closest" | "ending-soon";
-type QuestPreferences = { preferredQuestCategories: string[]; preferredQuestDistanceKm: number | null; preferredMinimumRewardCents: number; preferredQuestCampusArea: string | null; questRecommendationsEnabled: boolean; preferredQuestSort: SortBy; distanceUnit: "miles" | "kilometers" };
-const defaultQuestPreferences: QuestPreferences = { preferredQuestCategories: [], preferredQuestDistanceKm: null, preferredMinimumRewardCents: 0, preferredQuestCampusArea: null, questRecommendationsEnabled: true, preferredQuestSort: "recommended", distanceUnit: "miles" };
+type QuestPreferences = { preferredQuestCategories: string[]; preferredQuestDistanceKm: number | null; preferredQuestCampusArea: string | null; questRecommendationsEnabled: boolean; preferredQuestSort: SortBy; distanceUnit: "miles" | "kilometers" };
+const defaultQuestPreferences: QuestPreferences = { preferredQuestCategories: [], preferredQuestDistanceKm: null, preferredQuestCampusArea: null, questRecommendationsEnabled: true, preferredQuestSort: "recommended", distanceUnit: "miles" };
 
 function distanceKm(from: { lat: number; lng: number }, to: { lat: number; lng: number }) {
   const radians = (degrees: number) => degrees * Math.PI / 180;
@@ -86,7 +86,6 @@ export default function RequestsPage({ requests, query, currentLocation, onViewQ
           : address.toLocaleLowerCase("en-US").includes(preferences.preferredQuestCampusArea.toLocaleLowerCase("en-US"));
         if (matchesArea) score += 0.8;
       }
-      if (preferences.preferredMinimumRewardCents > 0 && rewardCents(request) >= preferences.preferredMinimumRewardCents) score += 0.5;
       return score;
     };
     const stableTie = (a: Request, b: Request) => String(a.id).localeCompare(String(b.id));

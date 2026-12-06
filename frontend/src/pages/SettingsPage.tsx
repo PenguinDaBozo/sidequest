@@ -73,7 +73,6 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
   const [savingPreferences, setSavingPreferences] = useState(false);
   const [preferenceMessage, setPreferenceMessage] = useState("");
   const [preferenceError, setPreferenceError] = useState("");
-  const [customReward, setCustomReward] = useState(false);
   const activeSection = useMemo(() => sections.find(section => section.id === tab) ?? sections[0], [tab]);
 
   useEffect(() => {
@@ -115,8 +114,7 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
       })
       .then(data => {
         if (controller.signal.aborted) return;
-        setPreferences({ ...defaultDiscovery, ...data });
-        setCustomReward(![0, 500, 1000, 1500, 2000].includes(data.preferredMinimumRewardCents ?? 0));
+        setPreferences({ ...defaultDiscovery, ...data, preferredMinimumRewardCents: 0 });
         setPreferencesLoaded(true);
         setPreferenceError("");
       })
@@ -143,7 +141,7 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
   }
   function resetQuestPreferences() {
     const next = { ...preferences, preferredQuestCategories: [], preferredQuestDistanceKm: null, preferredMinimumRewardCents: 0, preferredQuestCampusArea: null, preferredQuestSort: "recommended", questRecommendationsEnabled: true };
-    setPreferences(next); setCustomReward(false); void savePreferences(next);
+    setPreferences(next); void savePreferences(next);
   }
   function resetAppearance() {
     setThemeMode("light"); setAccent("default"); setDensity("comfortable"); setAnimationsEnabled(true);
@@ -185,8 +183,6 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="grid gap-1.5 text-sm font-bold">Preferred distance<select value={preferences.preferredQuestDistanceKm ?? ""} onChange={event => updatePreference("preferredQuestDistanceKm", event.target.value === "" ? null : Number(event.target.value))} className="min-h-12 rounded-lg border border-[#BED8D4] bg-white px-3 font-normal">{distanceChoices.map(option => <option key={String(option.value)} value={option.value ?? ""}>{option.label}</option>)}</select></label>
                 <label className="grid gap-1.5 text-sm font-bold">Default quest sorting<select value={preferences.preferredQuestSort} onChange={event => updatePreference("preferredQuestSort", event.target.value)} className="min-h-12 rounded-lg border border-[#BED8D4] bg-white px-3 font-normal">{sortChoices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-                <label className="grid gap-1.5 text-sm font-bold">Preferred minimum reward<select value={customReward ? "custom" : String(preferences.preferredMinimumRewardCents)} onChange={event => { setCustomReward(event.target.value === "custom"); if (event.target.value !== "custom") updatePreference("preferredMinimumRewardCents", Number(event.target.value)); }} className="min-h-12 rounded-lg border border-[#BED8D4] bg-white px-3 font-normal"><option value="0">Any reward</option><option value="500">$5 or more</option><option value="1000">$10 or more</option><option value="1500">$15 or more</option><option value="2000">$20 or more</option><option value="custom">Custom amount</option></select></label>
-                {customReward && <label className="grid gap-1.5 text-sm font-bold">Custom minimum reward ($)<input type="number" min="0" max="1000" step="0.01" value={(preferences.preferredMinimumRewardCents / 100).toFixed(2)} onChange={event => updatePreference("preferredMinimumRewardCents", Math.round(Math.max(0, Math.min(1000, Number(event.target.value) || 0)) * 100))} className="min-h-12 rounded-lg border border-[#BED8D4] bg-white px-3 font-normal" /></label>}
                 <label className="grid gap-1.5 text-sm font-bold sm:col-span-2">Preferred campus area (optional)<select value={preferences.preferredQuestCampusArea ?? ""} onChange={event => updatePreference("preferredQuestCampusArea", event.target.value || null)} className="min-h-12 rounded-lg border border-[#BED8D4] bg-white px-3 font-normal"><option value="">Not set</option>{campusAreas.map(area => <option key={area} value={area}>{area}</option>)}</select></label>
               </div>
               <fieldset className="border-t border-[#BED8D4] pt-5"><legend className="text-sm font-bold">People suggestions</legend><div className="mt-3 flex flex-wrap gap-2">{interests.map(interest => { const selected = preferences.interests.includes(interest); return <button key={interest} type="button" aria-pressed={selected} onClick={() => updatePreference("interests", selected ? preferences.interests.filter(item => item !== interest) : preferences.interests.length < 10 ? [...preferences.interests, interest] : preferences.interests)} className={["min-h-11 rounded-full border px-4 text-sm font-semibold", selected ? "border-[#08679e] bg-[#08679e] text-white" : "border-[#BED8D4] hover:bg-[#EAF3F2]"].join(" ")}>{interest}</button>; })}</div><label className="mt-4 grid gap-1.5 text-sm font-bold">Suggestion area<select value={preferences.campusRegion ?? ""} onChange={event => updatePreference("campusRegion", event.target.value || null)} className="min-h-12 rounded-lg border border-[#BED8D4] bg-white px-3 font-normal"><option value="">Not set</option>{campusAreas.map(area => <option key={area} value={area}>{area}</option>)}</select></label></fieldset>
