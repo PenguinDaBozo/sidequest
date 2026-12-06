@@ -55,6 +55,7 @@ export default function ExploreTasks({
   onViewQuest,
 }: Props) {
   const [requestOpen, setRequestOpen] = useState(false);
+  const [previewImageSelection, setPreviewImageSelection] = useState({ requestId: "", index: 0 });
   const [mapViewVersion, setMapViewVersion] = useState(0);
   const [clusterRequests, setClusterRequests] = useState<Request[] | null>(null);
   const requestPanelOpen = requestOpen && Boolean(clusterRequests || requests.some(request => request.id === selectedRequestId));
@@ -70,6 +71,8 @@ export default function ExploreTasks({
   const selectedRequest =
     requests.find((request) => request.id === selectedRequestId)
     ?? null;
+  const previewImages = selectedRequest?.imageUrls?.length ? selectedRequest.imageUrls : selectedRequest?.imageUrl ? [selectedRequest.imageUrl] : [];
+  const previewImageIndex = previewImageSelection.requestId === String(selectedRequestId) ? previewImageSelection.index : 0;
   const previewPickup = selectedRequest ? questLocation(selectedRequest.pickupLocation, selectedRequest.pickup || selectedRequest.location) : null;
   const previewPickupLabel = selectedRequest && /lost|found|key/i.test(`${selectedRequest.title} ${selectedRequest.category}`)
     ? "Last seen near"
@@ -287,7 +290,7 @@ export default function ExploreTasks({
               <div className="flex min-w-0 items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-700"><Icon name="user" size={16} /></span><span className="truncate text-slate-700">{selectedRequest.poster}</span>{selectedRequest.requesterReviewCount ? <span className="shrink-0 text-xs text-slate-500">★ {selectedRequest.requesterRating?.toFixed(1)}</span> : null}</div>
               <div className="flex shrink-0 items-center gap-1.5 text-xs text-slate-500"><span aria-hidden="true">◷</span><QuestCountdown compact expiresAt={selectedRequest.expiresAt ?? (selectedRequest.createdAt ? new Date(new Date(selectedRequest.createdAt).getTime() + 24 * 60 * 60 * 1000).toISOString() : null)} /></div>
             </div>
-            {selectedRequest.imageUrl ? <img src={selectedRequest.imageUrl} alt={selectedRequest.title} className="mt-4 h-52 w-full rounded-xl object-cover sm:h-56" /> : <div className="mt-4"><QuestArtwork request={selectedRequest} /></div>}
+            {previewImages.length ? <div className="relative mt-4"><img src={previewImages[previewImageIndex] ?? previewImages[0]} alt={`${selectedRequest.title}, photo ${previewImageIndex + 1} of ${previewImages.length}`} className="h-52 w-full rounded-xl object-cover sm:h-56" />{previewImages.length > 1 && <><button type="button" aria-label="Previous quest photo" onClick={() => setPreviewImageSelection({ requestId: String(selectedRequest.id), index: (previewImageIndex - 1 + previewImages.length) % previewImages.length })} className="absolute left-3 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-lg shadow">‹</button><button type="button" aria-label="Next quest photo" onClick={() => setPreviewImageSelection({ requestId: String(selectedRequest.id), index: (previewImageIndex + 1) % previewImages.length })} className="absolute right-3 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-lg shadow">›</button><p className="absolute bottom-2 left-1/2 m-0 -translate-x-1/2 rounded-full bg-black/55 px-2 py-1 text-xs text-white">{previewImageIndex + 1} of {previewImages.length}</p></>}</div> : <div className="mt-4"><QuestArtwork request={selectedRequest} /></div>}
             <section className="mt-4"><h2 className="text-sm font-semibold text-slate-900">Description</h2><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">
               {selectedRequest.description.length > 150 ? `${selectedRequest.description.slice(0, 147).trimEnd()}…` : selectedRequest.description}
             </p></section>

@@ -80,8 +80,12 @@ function publicQuest(request, viewer, viewerIsParty) {
     const result = { ...request, status, rewardCents, pay: rewardCents / 100, expiresAt: Number.isFinite(expiry) ? new Date(expiry) : null, expired: status === "expired" || (status === "open" && expiry <= Date.now()), expirationGraceUntil: request.expirationGraceUntil ?? (Number.isFinite(expiry) ? new Date(expirationGraceDeadline(expiry)) : null) };
     result.moderationStatus = request.moderationStatus ?? "approved";
     if (viewerIsParty && result.moderationStatus !== "approved") result.moderationMessage = request.moderationMessage ?? moderationMessage(result.moderationStatus);
-    if (result.imageId instanceof ObjectId) result.imageUrl = `/api/images/${result.imageId}`;
-    else delete result.imageUrl;
+    const questImageIds = Array.isArray(result.imageIds) ? result.imageIds.filter(id => id instanceof ObjectId) : result.imageId instanceof ObjectId ? [result.imageId] : [];
+    if (questImageIds.length) {
+        result.imageUrls = questImageIds.map(id => `/api/images/${id}`);
+        result.imageUrl = result.imageUrls[0];
+    } else { delete result.imageUrl; delete result.imageUrls; }
+    delete result.imageIds;
     if (result.completionReceipt?.imageId instanceof ObjectId) result.completionReceipt.imageUrl = `/api/images/${result.completionReceipt.imageId}`;
     else if (result.completionReceipt) delete result.completionReceipt.imageUrl;
     const viewerIsRequester = viewerIsParty && matchesIdentity(request, viewer, "requesterId", "requester");
@@ -286,14 +290,16 @@ class DBController {
         if (!image.requestId) return null;
         const quest = await this.getQuestForViewer(String(image.requestId), viewer);
         if (!quest) return null;
-        const referenceId = image.purpose === "quest" ? quest.imageId : quest.completionReceipt?.imageId;
+        const referenceIds = image.purpose === "quest"
+            ? (Array.isArray(quest.imageIds) ? quest.imageIds : quest.imageId ? [quest.imageId] : [])
+            : [quest.completionReceipt?.imageId].filter(Boolean);
         if (image.purpose === "message") {
             if (!quest.helper || ![quest.requester, quest.helper].includes(actorKerb(viewer))) return null;
             const linkedMessage = await this.messages.findOne({ requestId: quest._id, imageIds: image._id,
                 ...(isDelivery(quest) && quest.acceptedAt ? { createdAt: { $gte: new Date(quest.acceptedAt) } } : {}) }, { projection: { _id: 1 } });
             return linkedMessage ? image : null;
         }
-        return String(referenceId ?? "") === String(image._id) ? image : null;
+        return referenceIds.some(referenceId => String(referenceId) === String(image._id)) ? image : null;
     }
 
     async cleanupUnattachedImages(now = new Date()) {
@@ -418,6 +424,7 @@ class DBController {
                 const document = {
                     ...questRequest,
                     requesterId: user._id,
+                    ...(Array.isArray(request.imageIds) ? { imageIds: request.imageIds.map(id => new ObjectId(id)) } : {}),
                     ...(request.imageId ? { imageId: new ObjectId(request.imageId) } : {}),
                     pay: rewardCents / 100,
                     helper: null,
@@ -435,11 +442,13 @@ class DBController {
                 };
                 const { insertedId } = await this.requests.insertOne(document, { session });
                 if (document.moderationStatus === "pending_review") {
-                    await this.questModerationCases.insertOne({ questId: insertedId, requesterId: user._id, requester: request.requester, status: "open", policyVersion: document.moderationPolicyVersion, categories: document.moderationCategories, signals: document.moderationSignals, imageNeedsReview: Boolean(request.imageId), createdAt: now, resolvedAt: null }, { session });
+                    await this.questModerationCases.insertOne({ questId: insertedId, requesterId: user._id, requester: request.requester, status: "open", policyVersion: document.moderationPolicyVersion, categories: document.moderationCategories, signals: document.moderationSignals, imageNeedsReview: Boolean(request.imageIds?.length || request.imageId), createdAt: now, resolvedAt: null }, { session });
                 }
-                if (request.imageId) {
-                    const attached = await this.images.updateOne({ _id: new ObjectId(request.imageId), ownerId: user._id, purpose: "quest", requestId: null }, { $set: { requestId: insertedId } }, { session });
-                    if (!attached.modifiedCount) throw new Error("The quest image is no longer available.");
+                const imageIds = Array.isArray(request.imageIds) ? request.imageIds : request.imageId ? [request.imageId] : [];
+                if (imageIds.length) {
+                    const imageObjectIds = imageIds.map(id => new ObjectId(id));
+                    const attached = await this.images.updateMany({ _id: { $in: imageObjectIds }, ownerId: user._id, purpose: "quest", requestId: null }, { $set: { requestId: insertedId } }, { session });
+                    if (attached.modifiedCount !== imageObjectIds.length) throw new Error("One or more quest photos are no longer available.");
                 }
                 return { ...document, _id: insertedId };
             }));

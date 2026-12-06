@@ -41,6 +41,7 @@ export type Request = DeliveryFields & {
   requesterRating?: number | null;
   requesterReviewCount?: number;
   imageUrl?: string | null;
+  imageUrls?: string[];
   status?: "open" | "in_progress" | "pending_review" | "awaiting_payment" | "payment_sent" | "completed" | "disputed" | "cancelled" | "expired";
   expirationGraceUntil?: string | null;
   lastCancellation?: { role?: string; reason?: string; previousAcceptor?: string | null; at?: string | null } | null;

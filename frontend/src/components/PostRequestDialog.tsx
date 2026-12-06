@@ -1,26 +1,25 @@
 import { apiFetch } from "../api";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import Icon from "./Icon";
+import type { ChangeEvent, DragEvent, FormEvent } from "react";
+import Icon, { type IconName } from "./Icon";
 import AddressLookup, { type GeocodedAddress } from "./AddressLookup";
 import { addressPolicyError } from "../data/addressPolicy";
 import { inputSchemas, MAX_REWARD_CENTS } from "../data/validation";
-import { uploadImage } from "../data/imageUpload";
+import { uploadImage, type UploadedImage } from "../data/imageUpload";
 import "./PostRequestDialog.css";
 
-type Props = { open: boolean; onClose: () => void; onPosted: (message: string) => void };
-const inputClass = "mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5";
+type Props = { open: boolean; onClose: () => void; onPosted: (message: string, questId?: string | number) => void };
+type DeadlinePreset = "1 hour" | "3 hours" | "Today" | "24 hours" | "Custom";
+type QuestPhoto = UploadedImage & { name: string };
+type PaymentProfile = { preferredPaymentMethod?: string };
 const paymentMethods = ["Cash", "PayPal", "Venmo", "Cash App", "Zelle", "Other"];
-const timeOptions = Array.from({ length: 48 }, (_, index) => {
-  const hour = Math.floor(index / 2);
-  const minute = index % 2 === 0 ? "00" : "30";
-  const value = `${String(hour).padStart(2, "0")}:${minute}`;
-  const displayHour = hour % 12 || 12;
-  const period = hour < 12 ? "AM" : "PM";
-  return { value, label: `${displayHour}:${minute} ${period}` };
-});
+const categoryOptions: { value: string; icon: IconName }[] = [
+  { value: "Delivery", icon: "truck" }, { value: "Moving", icon: "grid" },
+  { value: "Home Help", icon: "home" }, { value: "Tech", icon: "wrench" }, { value: "Academic", icon: "book" },
+];
+const inputClass = "post-request-field";
 const localDateValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-
+const localTimeValue = (date: Date) => `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 function readDefaultDropoff() {
   const fallback = localStorage.getItem("sidequest-default-dropoff") ?? "";
   try {
@@ -35,72 +34,77 @@ function readDefaultDropoff() {
         return { text: item.address as string, address, roomNumber: typeof item.roomNumber === "string" ? item.roomNumber : "", instructions: typeof item.instructions === "string" ? item.instructions : typeof item.additionalInstructions === "string" ? item.additionalInstructions : "" };
       }
     }
-  } catch { /* Legacy plain-text preference is resolved by the server below. */ }
+  } catch { /* Legacy plain-text defaults are resolved by the address service. */ }
   return { text: fallback, address: null as GeocodedAddress | null, roomNumber: "", instructions: "" };
 }
-
 function toGeocodedAddress(value: Record<string, unknown>): GeocodedAddress | null {
   const address = typeof value.formattedAddress === "string" ? value.formattedAddress : typeof value.address === "string" ? value.address : "";
-  const lat = Number(value.lat);
-  const lng = Number(value.lng);
+  const lat = Number(value.lat); const lng = Number(value.lng);
   if (!address || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   return { address, lat, lng, provider: typeof value.provider === "string" ? value.provider : "photon", providerPlaceId: typeof value.providerPlaceId === "string" ? value.providerPlaceId : "", buildingName: typeof value.buildingName === "string" ? value.buildingName : undefined, buildingId: typeof value.buildingId === "string" ? value.buildingId : undefined, roomNumber: typeof value.roomNumber === "string" ? value.roomNumber : undefined, locationType: value.locationType === "mit_building" || value.locationType === "campus_location" || value.locationType === "street_address" ? value.locationType : undefined, displayLabel: typeof value.displayLabel === "string" ? value.displayLabel : undefined, streetAddress: typeof value.streetAddress === "string" ? value.streetAddress : undefined, additionalInstructions: typeof value.additionalInstructions === "string" ? value.additionalInstructions : undefined };
 }
+function dueLabel(date: Date) { return `Due ${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; }
 
 export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const dropoffEdited = useRef(false);
+  const dirty = useRef(false);
+  const submissionKey = useRef(crypto.randomUUID());
   const [dropoffPrefill] = useState(readDefaultDropoff);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState("");
+  const [pay, setPay] = useState("5");
+  const [paymentMethod, setPaymentMethod] = useState("Cash");
+  const [photos, setPhotos] = useState<QuestPhoto[]>([]);
+  const [photoProgress, setPhotoProgress] = useState("");
+  const [photoError, setPhotoError] = useState("");
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [pickup, setPickup] = useState<GeocodedAddress | null>(null);
   const [dropoff, setDropoff] = useState<GeocodedAddress | null>(dropoffPrefill.address);
   const [pickupRoom, setPickupRoom] = useState("");
   const [dropoffRoom, setDropoffRoom] = useState(dropoffPrefill.roomNumber);
   const [pickupInstructions, setPickupInstructions] = useState("");
   const [dropoffInstructions, setDropoffInstructions] = useState(dropoffPrefill.instructions);
-  const [deadlineDate, setDeadlineDate] = useState(() => localDateValue(new Date()));
-  const [deadlineTime, setDeadlineTime] = useState("");
-  const [currentTime, setCurrentTime] = useState(() => new Date());
-  const [resolvedDropoffPrefill, setResolvedDropoffPrefill] = useState<GeocodedAddress | null>(null);
+  const [sameLocation, setSameLocation] = useState(false);
+  const [includeSecondLocation, setIncludeSecondLocation] = useState(false);
   const [legacyDropoffSuggestions, setLegacyDropoffSuggestions] = useState<GeocodedAddress[]>([]);
-  const submissionKey = useRef(crypto.randomUUID());
-  const dropoffEdited = useRef(false);
+  const [pickupSuggestions, setPickupSuggestions] = useState<GeocodedAddress[]>([]);
+  const [resolvedDropoffPrefill, setResolvedDropoffPrefill] = useState<GeocodedAddress | null>(null);
+  const [deadlinePreset, setDeadlinePreset] = useState<DeadlinePreset>("24 hours");
+  const [presetDeadline, setPresetDeadline] = useState(() => new Date(Date.now() + 24 * 60 * 60 * 1000));
+  const [customDate, setCustomDate] = useState(() => localDateValue(new Date(Date.now() + 24 * 60 * 60 * 1000)));
+  const [customTime, setCustomTime] = useState(() => localTimeValue(new Date(Date.now() + 24 * 60 * 60 * 1000)));
+  const [now, setNow] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [photoImageId, setPhotoImageId] = useState("");
-  const [photoUrl, setPhotoUrl] = useState("");
-  const [photoUploading, setPhotoUploading] = useState(false);
-  const [photoName, setPhotoName] = useState("");
-  const photoInput = useRef<HTMLInputElement>(null);
-  const [category, setCategory] = useState("");
-  const [includeSecondLocation, setIncludeSecondLocation] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   useEffect(() => {
     const element = dialog.current;
     if (open && element && !element.open) element.showModal();
     else if (!open && element?.open) element.close();
   }, [open]);
-
   useEffect(() => {
     if (!open) return;
-    const timer = window.setInterval(() => setCurrentTime(new Date()), 30_000);
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, [open]);
-
-  const availableTimeOptions = useMemo(() => {
-    if (!deadlineDate) return [];
-    const [year, month, day] = deadlineDate.split("-").map(Number);
-    const selectedDay = new Date(year, month - 1, day);
-    if (!Number.isFinite(selectedDay.getTime()) || localDateValue(selectedDay) !== deadlineDate || selectedDay < new Date(currentTime.getFullYear(), currentTime.getMonth(), currentTime.getDate())) return [];
-    return timeOptions.filter(option => {
-      const [hour, minute] = option.value.split(":").map(Number);
-      const candidate = new Date(year, month - 1, day, hour, minute);
-      return candidate.getFullYear() === year && candidate.getMonth() === month - 1 && candidate.getDate() === day
-        && candidate.getHours() === hour && candidate.getMinutes() === minute && candidate.getTime() > currentTime.getTime();
-    });
-  }, [deadlineDate, currentTime]);
-
   useEffect(() => {
-    if (deadlineTime && !availableTimeOptions.some(option => option.value === deadlineTime)) setDeadlineTime("");
-  }, [deadlineTime, availableTimeOptions]);
+    const controller = new AbortController();
+    apiFetch("/api/profile", { signal: controller.signal }).then(response => response.ok ? response.json() : null)
+      .then((profile: PaymentProfile | null) => { if (profile?.preferredPaymentMethod && paymentMethods.includes(profile.preferredPaymentMethod)) setPaymentMethod(profile.preferredPaymentMethod); }).catch(() => {});
+    return () => controller.abort();
+  }, []);
+  const isLostFound = /lost|found/i.test(`${title} ${category}`);
+  const todayDeadline = useMemo(() => new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999), [now]);
+  const todayUnavailable = todayDeadline.getTime() <= now.getTime();
+  const endDate = useMemo(() => {
+    if (deadlinePreset === "Custom") return new Date(`${customDate}T${customTime}`);
+    return presetDeadline;
+  }, [deadlinePreset, presetDeadline, customDate, customTime]);
+  const locationCaption = isLostFound ? "Last seen location" : category === "Delivery" ? "Pickup location" : "Quest location";
 
   useEffect(() => {
     if (!open || !dropoffPrefill.text || dropoffPrefill.address) return;
@@ -113,7 +117,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
           setLegacyDropoffSuggestions(body.suggestions.map(toGeocodedAddress).filter((address: GeocodedAddress | null): address is GeocodedAddress => Boolean(address)));
           return;
         }
-        if (!response.ok) throw new Error(body?.msg ?? "Select the saved drop-off location from the suggestions to confirm it.");
+        if (!response.ok) throw new Error(body?.msg ?? "Choose a saved drop-off location from the suggestions to confirm it.");
         const address = body?.data && toGeocodedAddress(body.data);
         if (address) { address.roomNumber = dropoffPrefill.roomNumber || undefined; address.additionalInstructions = dropoffPrefill.instructions || undefined; setResolvedDropoffPrefill(address); setDropoff(address); }
       })
@@ -121,128 +125,180 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
     return () => controller.abort();
   }, [dropoffPrefill, open]);
 
+  function markDirty() { dirty.current = true; submissionKey.current = crypto.randomUUID(); }
+  function requestClose() {
+    if (busy || photoUploading) return;
+    if (dirty.current) setConfirmDiscard(true);
+    else onClose();
+  }
+  function resetForm() {
+    dirty.current = false;
+    setTitle(""); setDescription(""); setCategory(""); setPay("5"); setPhotos([]); setPhotoError("");
+    setPickup(null); setDropoff(dropoffPrefill.address); setPickupRoom(""); setDropoffRoom(dropoffPrefill.roomNumber);
+    setPickupInstructions(""); setDropoffInstructions(dropoffPrefill.instructions); setSameLocation(false); setIncludeSecondLocation(false);
+    setDeadlinePreset("24 hours"); setPresetDeadline(new Date(Date.now() + 24 * 60 * 60 * 1000));
+    const custom = new Date(Date.now() + 24 * 60 * 60 * 1000); setCustomDate(localDateValue(custom)); setCustomTime(localTimeValue(custom));
+    setError(""); setConfirmDiscard(false); submissionKey.current = crypto.randomUUID();
+  }
+  function discardAndClose() { resetForm(); onClose(); }
+  function chooseDeadline(preset: DeadlinePreset) {
+    markDirty(); setDeadlinePreset(preset); setError("");
+    const current = new Date();
+    if (preset === "1 hour") setPresetDeadline(new Date(current.getTime() + 60 * 60 * 1000));
+    else if (preset === "3 hours") setPresetDeadline(new Date(current.getTime() + 3 * 60 * 60 * 1000));
+    else if (preset === "24 hours") setPresetDeadline(new Date(current.getTime() + 24 * 60 * 60 * 1000));
+    else if (preset === "Today") setPresetDeadline(new Date(current.getFullYear(), current.getMonth(), current.getDate(), 23, 59, 59, 999));
+  }
+  async function addFiles(fileList: FileList | File[]) {
+    const remaining = Math.max(0, 4 - photos.length);
+    const files = Array.from(fileList).slice(0, remaining);
+    if (!files.length) { setPhotoError("You can add up to 4 photos."); return; }
+    markDirty(); setPhotoError(""); setPhotoUploading(true);
+    for (const [index, file] of files.entries()) {
+      setPhotoProgress(`Uploading ${index + 1} of ${files.length}…`);
+      try {
+        const uploaded = await uploadImage(file, "quest");
+        setPhotos(current => [...current, { ...uploaded, name: file.name }]);
+      } catch (reason) {
+        setPhotoError(reason instanceof Error ? reason.message : `Could not upload ${file.name}.`);
+      }
+    }
+    setPhotoProgress(""); setPhotoUploading(false);
+    if (photoInput.current) photoInput.current.value = "";
+  }
+  function handlePhotoDrop(event: DragEvent<HTMLButtonElement>) { event.preventDefault(); if (!busy && !photoUploading) void addFiles(event.dataTransfer.files); }
+  function reorderPhoto(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= photos.length) return;
+    markDirty(); setPhotos(current => { const next = [...current]; [next[index], next[target]] = [next[target], next[index]]; return next; });
+  }
+  function handlePhotoChange(event: ChangeEvent<HTMLInputElement>) { if (event.currentTarget.files?.length) void addFiles(event.currentTarget.files); }
+
+  async function resolveTypedAddress(value: string, target: "pickup" | "dropoff") {
+    setError("");
+    try {
+      const response = await apiFetch("/api/resolve-address", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: value }) });
+      const body = await response.json().catch(() => null);
+      if (response.status === 409 && Array.isArray(body?.suggestions)) {
+        const suggestions = body.suggestions.map(toGeocodedAddress).filter((address: GeocodedAddress | null): address is GeocodedAddress => Boolean(address));
+        if (target === "pickup") setPickupSuggestions(suggestions); else setLegacyDropoffSuggestions(suggestions);
+        setError(body.msg ?? "Choose a matching address from the suggestions.");
+        return;
+      }
+      if (!response.ok) throw new Error(body?.msg ?? "Could not confirm that address. Choose a suggestion instead.");
+      const address = body?.data && toGeocodedAddress(body.data);
+      if (!address) throw new Error("Choose a confirmed address from the suggestions.");
+      if (target === "pickup") { setPickup(address); setPickupSuggestions([]); if (address.roomNumber) setPickupRoom(address.roomNumber); }
+      else { setDropoff(address); setLegacyDropoffSuggestions([]); if (address.roomNumber) setDropoffRoom(address.roomNumber); }
+      markDirty();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not confirm that address."); }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const pay = Number(fields.get("pay"));
-    if (!Number.isFinite(pay) || pay < 3 || !inputSchemas.rewardCents(Math.round(pay * 100))) { setError(`The reward must be between $3.00 and $${(MAX_REWARD_CENTS / 100).toFixed(2)}.`); return; }
-    if (!inputSchemas.boundedText(String(fields.get("description") ?? ""), 150)) { setError("Enter a quest description under 150 characters."); return; }
+    if (busy || photoUploading) return;
+    const fields = new FormData(event.currentTarget);
+    const amount = Number(pay);
+    if (!inputSchemas.boundedText(title, 80)) { setError("Add a short quest title (up to 80 characters)."); return; }
+    if (!inputSchemas.boundedText(description, 1000)) { setError("Add a description (up to 1,000 characters)."); return; }
+    if (!Number.isFinite(amount) || amount < 3 || !inputSchemas.rewardCents(Math.round(amount * 100))) { setError(`Reward must be between $3.00 and $${(MAX_REWARD_CENTS / 100).toFixed(2)}.`); return; }
     const start = new Date();
-    const end = new Date(`${fields.get("endDate")}T${fields.get("endTime")}`);
-    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())
-      || !inputSchemas.isoDateTime(start.toISOString()) || !inputSchemas.isoDateTime(end.toISOString())
-      || !(end > start)) { setError("Choose a future deadline."); return; }
+    const end = deadlinePreset === "Custom" ? new Date(`${fields.get("endDate")}T${fields.get("endTime")}`) : endDate;
+    if (!Number.isFinite(end.getTime()) || end <= start || end.getTime() <= Date.now()) { setError("Choose a future deadline."); return; }
     const selectedCategory = String(fields.get("category") ?? "");
-    const requiresTwoLocations = selectedCategory === "Delivery" || includeSecondLocation;
+    if (!categoryOptions.some(option => option.value === selectedCategory)) { setError("Choose a quest category."); return; }
     const pickupAddress = pickup?.address || String(fields.get("request-pickup") ?? "").trim();
-    const dropoffAddress = requiresTwoLocations ? dropoff?.address || String(fields.get("request-dropoff") ?? "").trim() : "";
-    if (!pickupAddress || (requiresTwoLocations && !dropoffAddress)) {
-      setError(requiresTwoLocations ? "Enter both pickup and drop-off addresses." : "Enter a quest location.");
-      return;
-    }
-    if (!inputSchemas.roomNumber(pickupRoom.trim()) || (requiresTwoLocations && !inputSchemas.roomNumber(dropoffRoom.trim()))) {
-      setError("Enter a valid room number using letters, numbers, spaces, #, /, or hyphens.");
-      return;
-    }
+    const wantsSecondLocation = selectedCategory === "Delivery" ? !sameLocation : isLostFound && includeSecondLocation;
+    const dropoffAddress = sameLocation && selectedCategory === "Delivery" ? pickupAddress : dropoff?.address || String(fields.get("request-dropoff") ?? "").trim();
+    if (!pickupAddress || (wantsSecondLocation && !dropoffAddress)) { setError(wantsSecondLocation ? "Enter both locations or choose the same pickup and return location." : "Enter a quest location."); return; }
+    if (!inputSchemas.roomNumber(pickupRoom.trim()) || (wantsSecondLocation && !inputSchemas.roomNumber(dropoffRoom.trim()))) { setError("Enter a valid room number."); return; }
     const pickupLocation = { ...(pickup ?? { typedAddress: pickupAddress }), roomNumber: pickupRoom.trim() || undefined, additionalInstructions: pickupInstructions.trim() || undefined };
-    const dropoffLocation = requiresTwoLocations ? { ...(dropoff ?? { typedAddress: dropoffAddress }), roomNumber: dropoffRoom.trim() || undefined, additionalInstructions: dropoffInstructions.trim() || undefined } : null;
+    const dropoffLocation = selectedCategory === "Delivery" && sameLocation
+      ? { ...pickupLocation }
+      : wantsSecondLocation ? { ...(dropoff ?? { typedAddress: dropoffAddress }), roomNumber: dropoffRoom.trim() || undefined, additionalInstructions: dropoffInstructions.trim() || undefined } : null;
     const policyError = addressPolicyError(pickupAddress, pickupInstructions) || (dropoffLocation ? addressPolicyError(dropoffAddress, dropoffInstructions) : "");
     if (policyError) { setError(policyError); return; }
 
     setBusy(true); setError("");
     try {
-      const response = await apiFetch("/api/post-request", {
-        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current },
-        body: JSON.stringify({
-          description: String(fields.get("description")).trim(), pay,
-          category: selectedCategory,
-          paymentMethod: String(fields.get("paymentMethod")),
-          start: start.toISOString(), end: end.toISOString(),
-          ...(dropoffLocation ? { pickup: pickupAddress, dropoff: dropoffAddress, pickupLocation, dropoffLocation } : { location: pickupLocation }),
-          ...(photoImageId ? { imageId: photoImageId } : {}),
-        }),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        setError(body?.msg ?? "Could not post the request. Try again."); return;
-      }
-      const body = await response.json().catch(() => null);
-      form.reset();
-      setPickup(null);
-      setDropoff(dropoffPrefill.address);
-      setPickupRoom("");
-      setDropoffRoom(dropoffPrefill.roomNumber);
-      setPickupInstructions("");
-      setDropoffInstructions(dropoffPrefill.instructions);
-      setCategory("");
-      setIncludeSecondLocation(false);
-      setPhotoImageId("");
-      setPhotoUrl("");
-      setPhotoName("");
-      submissionKey.current = crypto.randomUUID();
-      onPosted(body?.msg ?? "Quest posted.");
-    } catch { setError("Could not reach SideQuest. Try again."); }
+      const imageIds = photos.map(photo => photo.id);
+      const bodyPayload = {
+        title: title.trim(), description: description.trim(), pay: amount, category: selectedCategory, paymentMethod,
+        start: start.toISOString(), end: end.toISOString(),
+        ...(dropoffLocation ? { pickup: pickupAddress, dropoff: sameLocation ? pickupAddress : dropoffAddress, pickupLocation, dropoffLocation }
+          : { location: pickupLocation }),
+        ...(imageIds.length ? { imageIds, imageId: imageIds[0] } : {}),
+      };
+      const response = await apiFetch("/api/post-request", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKey.current }, body: JSON.stringify(bodyPayload) });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) { setError(result?.msg ?? "Could not post the quest. Your entries are still here; please try again."); return; }
+      const created = result?.data;
+      const id = created?.id ?? created?._id;
+      const message = result?.msg ?? "Quest posted.";
+      resetForm();
+      onPosted(message, typeof id === "string" || typeof id === "number" ? id : undefined);
+    } catch { setError("Could not reach SideQuest. Your entries are still here; please try again."); }
     finally { setBusy(false); }
   }
 
+  const pickupSummary = pickup && (pickup.buildingName || pickup.displayLabel || pickup.address);
+  const dropoffSummary = dropoff && (dropoff.buildingName || dropoff.displayLabel || dropoff.address);
   return <dialog ref={dialog} aria-labelledby="post-request-title"
-    onClick={event => { if (event.target === dialog.current && !busy) onClose(); }}
-    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
-    className="post-request-dialog m-auto max-h-[calc(100dvh-4rem)] w-[calc(100%-2rem)] max-w-lg overflow-x-hidden overflow-y-auto rounded-2xl border border-[#BED8D4] bg-[#F7F9F9] p-5 text-[#102A3A] shadow-xl backdrop:bg-[#102A3A]/50 sm:p-7">
-    <div className="mb-5 flex items-center justify-between gap-4">
-      <h2 id="post-request-title" className="text-2xl font-extrabold">Post a quest</h2>
-      <button type="button" onClick={onClose} disabled={busy} aria-label="Close post request" className="rounded-md p-2 hover:bg-[#BED8D4]/40"><Icon name="x" size={20} /></button>
-    </div>
-    <form onSubmit={submit} onChange={() => { if (!busy) submissionKey.current = crypto.randomUUID(); }} className="grid gap-4" aria-busy={busy}>
-      <label className="text-sm font-semibold">What do you need help with?<textarea name="description" className={`${inputClass} resize-none`} rows={2} maxLength={150} required /><span className="mt-1 block text-xs font-normal text-slate-500">Up to 150 characters</span></label>
-      <label className="text-sm font-semibold">Category<select name="category" className={inputClass} value={category} onChange={event => setCategory(event.target.value)} required><option value="" disabled>Select a category</option><option>Delivery</option><option>Moving</option><option>Home Help</option><option>Tech</option><option>Academic</option></select></label>
-      <label className="text-sm font-semibold">Payment method<select name="paymentMethod" className={inputClass} defaultValue="Cash" required>{paymentMethods.map(method => <option key={method}>{method}</option>)}</select></label>
-        <div className="mobile-photo-reward-row grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-sm font-semibold">Photo (optional)</span>
-            <button type="button" onClick={() => photoInput.current?.click()} className="rounded-lg border border-[#BED8D4] bg-white px-4 py-2.5 text-sm font-bold text-[#08679e]">Upload photo</button>
-            {photoName && <><span className="max-w-56 truncate text-sm text-slate-600">{photoName}</span><button type="button" disabled={photoUploading} onClick={() => { setPhotoImageId(""); setPhotoUrl(""); setPhotoName(""); if (photoInput.current) photoInput.current.value = ""; }} className="text-sm font-semibold text-slate-600 underline disabled:opacity-50">Remove</button></>}
+    onClick={event => { if (event.target === dialog.current) requestClose(); }}
+    onCancel={event => { event.preventDefault(); requestClose(); }}
+    className="post-request-dialog m-auto w-[calc(100%-2rem)] max-w-[600px] overflow-hidden rounded-2xl border border-[var(--sq-border)] bg-[var(--sq-surface)] p-0 text-[var(--sq-text)] shadow-2xl backdrop:bg-[#102A3A]/50">
+    <div className="post-request-header"><div><h2 id="post-request-title">Post a quest</h2><p>What can someone help you with today?</p></div><button type="button" onClick={requestClose} disabled={busy || photoUploading} aria-label="Close post a quest" className="post-request-close"><Icon name="x" size={19} /></button></div>
+    <form onSubmit={submit} onChange={() => { markDirty(); setError(""); }} aria-busy={busy} className="post-request-form">
+      <div className="post-request-scroll">
+        <section className="post-request-section" aria-labelledby="quest-details-heading">
+          <h3 id="quest-details-heading">Quest details</h3>
+          <label className="post-request-label" htmlFor="quest-title">Quest title</label>
+          <input id="quest-title" name="title" value={title} onChange={event => { setTitle(event.target.value); setError(""); }} maxLength={80} placeholder="Help me find my keys" required className={inputClass} />
+          <p className="post-request-counter">{title.length}/80</p>
+          <label className="post-request-label" htmlFor="quest-description">Description</label>
+          <textarea id="quest-description" name="description" value={description} onChange={event => { setDescription(event.target.value); setError(""); }} maxLength={1000} rows={3} placeholder="Describe what you need help with..." required className={`${inputClass} post-request-description`} />
+          <p className="post-request-counter">{description.length}/1,000</p>
+          <label className="post-request-label" htmlFor="quest-category">Category</label>
+          <div className="post-request-category-row"><select id="quest-category" name="category" value={category} onChange={event => { setCategory(event.target.value); setError(""); }} required className={inputClass}><option value="" disabled>Select a category</option>{categoryOptions.map(option => <option key={option.value} value={option.value}>{option.value}</option>)}</select>{category && <span className="post-request-category-icon"><Icon name={categoryOptions.find(option => option.value === category)?.icon ?? "grid"} size={19} /></span>}</div>
+          <div className="post-request-photo-block"><div><p className="post-request-label">Photos <span className="font-normal text-[var(--sq-text-muted)]">Optional · up to 4</span></p><p className="post-request-help">Show what you need help with.</p></div>
+            <input ref={photoInput} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple className="sr-only" aria-label="Add quest photos from your camera or library" onChange={handlePhotoChange} />
+            {!photos.length ? <button type="button" className="post-request-dropzone" disabled={busy || photoUploading} onClick={() => photoInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={handlePhotoDrop}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6"><path d="M4 5a2 2 0 0 1 2-2h8M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M15 3h6m-3-3v6M8 16l3-3 2 2 2-2 3 3M8 9h.01" /></svg>
+              <strong>{photoUploading ? photoProgress : "Add photos"}</strong><span>Choose photos or drag them here</span>
+            </button> : <div className="post-request-photos">{photos.map((photo, index) => <figure key={photo.id} draggable={!photoUploading} onDragStart={event => { event.dataTransfer.setData("text/plain", String(index)); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const from = Number(event.dataTransfer.getData("text/plain")); if (Number.isInteger(from) && from !== index) setPhotos(current => { const next = [...current]; const [item] = next.splice(from, 1); next.splice(index, 0, item); markDirty(); return next; }); }} className="post-request-photo"><img src={photo.url} alt={photo.name} /><figcaption>{index === 0 ? "Primary photo" : photo.name}</figcaption><div className="post-request-photo-actions"><button type="button" aria-label={`Move photo ${index + 1} earlier`} disabled={index === 0 || photoUploading} onClick={() => reorderPhoto(index, -1)}>←</button><button type="button" aria-label={`Move photo ${index + 1} later`} disabled={index === photos.length - 1 || photoUploading} onClick={() => reorderPhoto(index, 1)}>→</button><button type="button" aria-label={`Remove photo ${index + 1}`} disabled={photoUploading} onClick={() => { markDirty(); setPhotos(current => current.filter(item => item.id !== photo.id)); }}>×</button></div></figure>)}
+              {photos.length < 4 && <button type="button" className="post-request-add-photo" disabled={busy || photoUploading} onClick={() => photoInput.current?.click()}><span aria-hidden="true">＋</span>Add more</button>}</div>}
+            {photoUploading && <p role="status" className="post-request-help">{photoProgress}</p>}{photoError && <p role="alert" className="post-request-error">{photoError}</p>}
           </div>
-          <input ref={photoInput} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" className="sr-only" aria-label="Choose a photo from your device" onChange={async event => {
-            const file = event.currentTarget.files?.[0];
-            if (!file) return;
-            setPhotoUploading(true); setPhotoImageId(""); setPhotoUrl(""); setError("");
-            try { const uploaded = await uploadImage(file, "quest"); setPhotoImageId(uploaded.id); setPhotoUrl(uploaded.url); setPhotoName(file.name); }
-            catch (reason) { setError(reason instanceof Error ? reason.message : "Could not upload that image."); event.currentTarget.value = ""; }
-            finally { setPhotoUploading(false); }
-          }} />
-          {photoUploading && <span className="text-xs text-slate-500">Uploading image…</span>}
-          {photoUrl && <img src={photoUrl} alt="Selected quest photo preview" className="mt-2 max-h-32 rounded-lg object-cover" />}
-        </div>
-        <div className="flex items-center gap-2"><label htmlFor="quest-reward" className="text-sm font-semibold">Reward</label><input id="quest-reward" name="pay" className="block w-24 rounded-lg border border-[#BED8D4] bg-white p-2.5" type="number" min="3" max={(MAX_REWARD_CENTS / 100).toFixed(2)} step="0.01" required /></div>
+        </section>
+
+        <section className="post-request-section" aria-labelledby="reward-payment-heading"><h3 id="reward-payment-heading">Reward &amp; payment</h3>
+          <div className="post-request-reward-grid"><div><label htmlFor="quest-reward" className="post-request-label">Reward</label><div className="post-request-money"><span>$</span><input id="quest-reward" name="pay" type="number" inputMode="decimal" min="3" max={(MAX_REWARD_CENTS / 100).toFixed(2)} step="0.01" value={pay} onChange={event => { setPay(event.target.value); setError(""); }} required className={inputClass} /></div><div className="post-request-quick-pay">{[5, 10, 15, 20].map(amount => <button key={amount} type="button" aria-pressed={Number(pay) === amount} onClick={() => { markDirty(); setPay(String(amount)); setError(""); }} className={Number(pay) === amount ? "is-selected" : ""}>${amount}</button>)}</div></div>
+            <label className="post-request-label" htmlFor="quest-payment-method">Payment method<select id="quest-payment-method" name="paymentMethod" value={paymentMethod} onChange={event => setPaymentMethod(event.target.value)} required className={inputClass}>{paymentMethods.map(method => <option key={method}>{method}</option>)}</select></label>
+          </div><p className="post-request-help">Payment happens directly between quest participants. SideQuest does not process payments.</p>
+        </section>
+
+        <section className="post-request-section" aria-labelledby="quest-location-heading"><h3 id="quest-location-heading">Location</h3>
+          {category === "Delivery" && <div className="post-request-location-heading"><span>Pickup</span><label><input type="checkbox" checked={sameLocation} onChange={event => { setSameLocation(event.target.checked); markDirty(); }} />Same location for pickup and return</label></div>}
+          <AddressLookup id="request-pickup" label={locationCaption} placeholder="MIT building, room, or address" initialSuggestions={pickupSuggestions} onSelect={address => { setPickup(address); if (address?.roomNumber) setPickupRoom(address.roomNumber); setPickupInstructions(address?.additionalInstructions ?? ""); }} onUseTypedAddress={value => void resolveTypedAddress(value, "pickup")} />
+          {pickup && <div className="post-request-location-summary"><Icon name="location" size={17} /><div><strong>{pickupSummary}</strong>{pickupRoom && <span> · Room {pickupRoom}</span>}<p>{pickup.buildingId ? `${pickup.buildingId} · ` : ""}{pickup.streetAddress || pickup.subtitle || pickup.address}</p></div></div>}
+          {isLostFound && <label className="post-request-secondary-toggle"><input type="checkbox" checked={includeSecondLocation} onChange={event => { setIncludeSecondLocation(event.target.checked); markDirty(); }} />Add an optional return or meeting location</label>}
+          {category === "Delivery" && !sameLocation || isLostFound && includeSecondLocation ? <div className="post-request-secondary-location"><AddressLookup id="request-dropoff" label={category === "Delivery" ? "Drop-off" : "Return or meeting location"} placeholder="MIT building, room, or address" initialValue={dropoffPrefill.text} initialAddress={resolvedDropoffPrefill ?? dropoffPrefill.address} initialSuggestions={legacyDropoffSuggestions} onSelect={address => { dropoffEdited.current = true; setDropoff(address); if (address?.roomNumber) setDropoffRoom(address.roomNumber); setDropoffInstructions(address?.additionalInstructions ?? ""); }} onUseTypedAddress={value => void resolveTypedAddress(value, "dropoff")} />{dropoff && <div className="post-request-location-summary"><Icon name="location" size={17} /><div><strong>{dropoffSummary}</strong>{dropoffRoom && <span> · Room {dropoffRoom}</span>}<p>{dropoff.buildingId ? `${dropoff.buildingId} · ` : ""}{dropoff.streetAddress || dropoff.subtitle || dropoff.address}</p></div></div>}</div> : null}
+          <details className="post-request-instructions"><summary>＋ Add location instructions</summary><div className="post-request-location-detail-grid">
+            <label>Room number (optional)<input value={pickupRoom} onChange={event => setPickupRoom(event.target.value)} maxLength={30} placeholder="e.g. 407" className={inputClass} /><span>Room numbers are user-provided. Outdoor routing uses the building coordinates.</span></label>
+            <label>{category === "Delivery" ? "Pickup instructions" : "Meeting instructions"}<textarea value={pickupInstructions} onChange={event => setPickupInstructions(event.target.value)} maxLength={300} rows={2} placeholder="Lobby or entrance details" className={inputClass} /></label>
+            {(category === "Delivery" && !sameLocation || isLostFound && includeSecondLocation) && <><label>Drop-off room (optional)<input value={dropoffRoom} onChange={event => setDropoffRoom(event.target.value)} maxLength={30} placeholder="e.g. 407" className={inputClass} /></label><label>Drop-off instructions<textarea value={dropoffInstructions} onChange={event => setDropoffInstructions(event.target.value)} maxLength={300} rows={2} placeholder="Lobby or entrance details" className={inputClass} /></label></>}
+          </div></details>
+        </section>
+
+        <section className="post-request-section post-request-deadline" aria-labelledby="quest-deadline-heading"><h3 id="quest-deadline-heading">When do you need it done?</h3>
+          <div className="post-request-deadline-options">{(["1 hour", "3 hours", "Today", "24 hours", "Custom"] as DeadlinePreset[]).map(option => <button type="button" key={option} disabled={option === "Today" && todayUnavailable} aria-pressed={deadlinePreset === option} onClick={() => chooseDeadline(option)} className={deadlinePreset === option ? "is-selected" : ""}>{option}</button>)}</div>
+          {deadlinePreset === "Custom" && <div className="post-request-custom-date"><label>Date<input type="date" name="endDate" min={localDateValue(now)} value={customDate} onChange={event => { setCustomDate(event.target.value); markDirty(); }} required className={inputClass} /></label><label>Time<input type="time" name="endTime" value={customTime} onChange={event => { setCustomTime(event.target.value); markDirty(); }} required className={inputClass} /></label></div>}
+          <p className="post-request-deadline-result">{deadlinePreset === "Today" && todayUnavailable ? "No future time remains today. Choose another deadline." : Number.isFinite(endDate.getTime()) ? dueLabel(endDate) : "Choose a valid deadline."}</p>
+        </section>
+        {error && <p role="alert" className="post-request-error">{error}</p>}
       </div>
-      <fieldset className="min-w-0">
-        <legend className="text-sm font-semibold">Deadline</legend>
-        <div className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block text-xs font-medium text-slate-600">Date<input name="endDate" className={inputClass} type="date" min={localDateValue(currentTime)} value={deadlineDate} onChange={event => { setDeadlineDate(event.target.value); setDeadlineTime(""); }} onFocus={event => event.currentTarget.showPicker?.()} required /></label>
-          <label className="block text-xs font-medium text-slate-600">Time<select name="endTime" className={inputClass} value={deadlineTime} onChange={event => setDeadlineTime(event.target.value)} disabled={!deadlineDate || !availableTimeOptions.length} required><option value="" disabled>{!deadlineDate ? "Choose a date first" : availableTimeOptions.length ? "Select a time" : "No future times for this date"}</option>{availableTimeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-        </div>
-      </fieldset>
-      {category !== "Delivery" && category && <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={includeSecondLocation} onChange={event => setIncludeSecondLocation(event.target.checked)} />Add a second location (optional)</label>}
-      {(category === "Delivery" || includeSecondLocation) && <div className="grid gap-2">
-        <AddressLookup id="request-dropoff" label={category === "Delivery" ? "Drop-off address" : "Second location"} placeholder="Street address or MIT building (e.g. W20 or 7 and 10)" initialValue={dropoffPrefill.text} initialAddress={resolvedDropoffPrefill ?? dropoffPrefill.address} initialSuggestions={legacyDropoffSuggestions} onSelect={address => { if (!address) dropoffEdited.current = true; else { dropoffEdited.current = true; setError(""); } setDropoff(address); setDropoffRoom(address?.roomNumber ?? ""); setDropoffInstructions(address?.additionalInstructions ?? ""); }} />
-        <label htmlFor="request-dropoff-room" className="text-xs font-medium text-slate-600">Room number (optional)<input id="request-dropoff-room" value={dropoffRoom} onChange={event => setDropoffRoom(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5 text-sm" maxLength={30} placeholder="e.g. 407" /></label>
-        <p className="-mt-1 text-xs text-slate-500">Room numbers are user-provided and not verified; the map pin marks the building only.</p>
-        <label className="text-xs font-medium text-slate-600">Drop-off instructions (optional)<textarea value={dropoffInstructions} onChange={event => setDropoffInstructions(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5 text-sm" rows={2} maxLength={300} placeholder="Entrance or delivery details" /></label>
-      </div>}
-      <div className="grid gap-2">
-        <AddressLookup id="request-pickup" label={category === "Delivery" ? "Pickup address" : "Quest location"} placeholder="Street address or MIT building (e.g. W20 or 7 and 10)" onSelect={address => { setPickup(address); setPickupRoom(address?.roomNumber ?? ""); setPickupInstructions(address?.additionalInstructions ?? ""); }} />
-        <label htmlFor="request-pickup-room" className="text-xs font-medium text-slate-600">Room number (optional)<input id="request-pickup-room" value={pickupRoom} onChange={event => setPickupRoom(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5 text-sm" maxLength={30} placeholder="e.g. 407" /></label>
-        <p className="-mt-1 text-xs text-slate-500">Room numbers are user-provided and not verified; the map pin marks the building only.</p>
-        <label className="text-xs font-medium text-slate-600">{category === "Delivery" ? "Pickup instructions" : "Location instructions"} (optional)<textarea value={pickupInstructions} onChange={event => setPickupInstructions(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#BED8D4] bg-white p-2.5 text-sm" rows={2} maxLength={300} placeholder="Entrance or location details" /></label>
-      </div>
-      <p className="-mt-2 text-xs text-slate-500">Select a suggestion or type a full street address with city and state. Choose a publicly accessible address. Residence hall meetups should be at the lobby or front desk.</p>
-      {error && <p role="alert" className="text-sm font-semibold text-red-700">{error}</p>}
-      <p className="text-xs leading-5 text-slate-500">SideQuest records quest agreements and payment confirmations but does not process, guarantee, or insure external payments.</p>
-      <button type="submit" disabled={busy || photoUploading} className="rounded-lg bg-[#08679e] p-3 text-sm font-bold text-white disabled:opacity-60">{photoUploading ? "Uploading image…" : busy ? "Posting…" : "Post quest"}</button>
+      <div className="post-request-submit-bar"><button type="submit" disabled={busy || photoUploading} className="post-request-submit">{photoUploading ? photoProgress || "Uploading photos…" : busy ? "Posting…" : "Post quest"}</button></div>
     </form>
+    {confirmDiscard && <div className="post-request-confirm"><div role="alertdialog" aria-modal="true" aria-labelledby="discard-title" className="post-request-confirm-card"><h3 id="discard-title">Discard this quest?</h3><p>Your title, details, and photos will be cleared.</p><div><button type="button" onClick={() => setConfirmDiscard(false)}>Keep editing</button><button type="button" onClick={discardAndClose}>Discard quest</button></div></div></div>}
   </dialog>;
 }

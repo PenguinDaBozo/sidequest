@@ -361,24 +361,31 @@ function initializeApi(runtimeEnv = {}) {
         const idempotencyKey = req.get("Idempotency-Key");
         if (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9_-]{16,100}$/.test(idempotencyKey)) return res.status(400).json({ msg: "A valid request key is required. Refresh the form and try again." });
         const body = req.body ?? {};
-        const { description, category, pay, start, end, paymentMethod } = body;
+        const { title: rawTitle, description, category, pay, start, end, paymentMethod } = body;
         const rewardCents = parseReward(pay) ?? NaN;
         if (!schemas.category(category)) return res.status(400).json({ result: "fail", msg: "Choose a quest category." });
         if (!schemas.paymentMethod(paymentMethod)) return res.status(400).json({ result: "fail", msg: "Choose a payment method." });
-        if (!schemas.boundedText(description, 150)
+        if ((rawTitle != null && !schemas.boundedText(rawTitle, 80)) || !schemas.boundedText(description, 1000)
             || !Number.isFinite(pay) || !Number.isSafeInteger(rewardCents) || rewardCents < 300 || rewardCents / 100 !== pay) {
-            return res.status(400).json({ result: "fail", msg: `Enter a description and a reward from $3.00 through $${(inputValidation.MAX_REWARD_CENTS / 100).toFixed(2)}.` });
+            return res.status(400).json({ result: "fail", msg: `Enter a quest title (up to 80 characters), description (up to 1,000 characters), and reward from $3.00 through $${(inputValidation.MAX_REWARD_CENTS / 100).toFixed(2)}.` });
         }
         const questStart = start == null ? new Date().toISOString() : start;
         const startMs = schemas.isoDateTime(questStart) ? Date.parse(questStart) : NaN;
         const endMs = schemas.isoDateTime(end) ? Date.parse(end) : NaN;
         if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || !(endMs > startMs) || endMs <= Date.now()) return res.status(400).json({ result: "fail", msg: "Choose a future deadline." });
         if (Object.prototype.hasOwnProperty.call(body, "imageUrl")) return res.status(400).json({ msg: "Upload the quest image first, then submit its image ID." });
-        const imageId = body.imageId == null || body.imageId === "" ? "" : String(body.imageId);
-        if (imageId && (!schemas.objectId(imageId) || !await db.getOwnedImage(imageId, req.auth, "quest"))) return res.status(400).json({ msg: "Upload a valid quest image before posting." });
+        const imageIds = Array.isArray(body.imageIds) ? body.imageIds.map(String) : body.imageId ? [String(body.imageId)] : [];
+        if ((body.imageIds != null && (!Array.isArray(body.imageIds) || body.imageIds.length > 4))
+            || new Set(imageIds).size !== imageIds.length || imageIds.some(id => !schemas.objectId(id))) return res.status(400).json({ msg: "Choose up to 4 valid quest photos." });
+        if (imageIds.length) {
+            const ownedImages = await Promise.all(imageIds.map(id => db.getOwnedImage(id, req.auth, "quest")));
+            if (ownedImages.some(image => !image)) return res.status(400).json({ msg: "Upload valid quest photos before posting." });
+        }
+        const imageId = imageIds[0] ?? "";
 
         let suspended, pickupResult, dropoffResult;
-        const singleLocationQuest = category !== "Delivery" && body.location != null;
+        const singleLocationQuest = category !== "Delivery" && body.location != null
+            && body.pickupLocation == null && body.dropoffLocation == null && body.pickup == null && body.dropoff == null;
         try {
             if (singleLocationQuest) {
                 [suspended, pickupResult] = await Promise.all([
@@ -408,12 +415,14 @@ function initializeApi(runtimeEnv = {}) {
         const policyError = [pickupLocation, dropoffLocation].some(location => /\b(steam tunnels?|hvac|rooftops?|domes?|construction sites?|locked (?:office|lab|laboratory|room|building|area)|private (?:area|building|residence))\b/i.test(`${location.formattedAddress} ${location.roomNumber ?? ""} ${location.additionalInstructions ?? ""}`));
         if (policyError) return res.status(400).json({ msg: "Choose an accessible public address. Restricted or locked locations cannot be used." });
         if ([pickupLocation, dropoffLocation].some(location => /\bresidence hall\b/i.test(`${location.formattedAddress} ${location.buildingName ?? ""}`) && !/\b(front desk|lobby|authorized entrance)\b/i.test(`${location.formattedAddress} ${location.roomNumber ?? ""} ${location.additionalInstructions ?? ""}`))) return res.status(400).json({ msg: "For residence halls, meet at the lobby or front desk unless you have authorization to enter." });
-        const cleanDescription = sanitizeText(description, 150);
+        const cleanTitle = sanitizeText(rawTitle ?? summarizeQuestTitle(description), 80);
+        const cleanDescription = sanitizeText(description, 1000);
+        if (!cleanTitle || !cleanDescription) return res.status(400).json({ msg: "Enter a quest title and description." });
         const payload = {
             requester: req.user.kerb,
             requesterId: req.auth.userId,
             description: cleanDescription,
-            title: summarizeQuestTitle(cleanDescription),
+            title: cleanTitle,
             category,
             rewardCents,
             paymentMethod,
@@ -426,10 +435,11 @@ function initializeApi(runtimeEnv = {}) {
             lat: pickupLocation.lat,
             lng: pickupLocation.lng,
             ...(imageId ? { imageId } : {}),
+            ...(imageIds.length ? { imageIds } : {}),
             idempotencyKey,
-            payloadFingerprint: createHash("sha256").update(JSON.stringify({ cleanDescription, category, rewardCents, paymentMethod, startMs, endMs, pickupLocation, dropoffLocation, imageId })).digest("hex"),
+            payloadFingerprint: createHash("sha256").update(JSON.stringify({ cleanTitle, cleanDescription, category, rewardCents, paymentMethod, startMs, endMs, pickupLocation, dropoffLocation, imageIds })).digest("hex"),
         };
-        const screening = screenQuestForCurrentMode({ title: payload.title, description: payload.description, category, pickup: payload.pickup, dropoff: payload.dropoff, hasImage: Boolean(imageId) });
+        const screening = screenQuestForCurrentMode({ title: payload.title, description: payload.description, category, pickup: payload.pickup, dropoff: payload.dropoff, hasImage: Boolean(imageIds.length) });
         if (screening.action === "reject") return res.status(422).json({ msg: "This quest request conflicts with SideQuest’s safety policy. Edit the request to remove the prohibited activity.", categories: screening.categories });
         payload.moderationStatus = screening.action === "review" ? "pending_review" : "approved";
         payload.moderationPolicyVersion = screening.policyVersion;

@@ -219,7 +219,7 @@ export default function App() {
           distance: "", posted: raw.createdAt ? new Date(raw.createdAt).toLocaleString() : "Posting time unavailable", lat: raw.lat ?? null, lng: raw.lng ?? null,
           poster: raw.requesterName ?? raw.requester ?? "Unknown user", start: raw.start ?? null, end: raw.end ?? null, pickup: raw.pickup ?? null, dropoff: raw.dropoff ?? null, pickupLocation: raw.pickupLocation ?? null, dropoffLocation: raw.dropoffLocation ?? null,
           requesterRating: raw.requesterRating ?? null,
-          createdAt: raw.createdAt ?? null, expiresAt: raw.expiresAt ?? null, expired: Boolean(raw.expired), expirationGraceUntil: raw.expirationGraceUntil ?? null, lastCancellation: raw.lastCancellation ?? null, imageUrl: raw.imageUrl ?? null,
+            createdAt: raw.createdAt ?? null, expiresAt: raw.expiresAt ?? null, expired: Boolean(raw.expired), expirationGraceUntil: raw.expirationGraceUntil ?? null, lastCancellation: raw.lastCancellation ?? null, imageUrl: raw.imageUrl ?? null, imageUrls: Array.isArray(raw.imageUrls) ? raw.imageUrls : raw.imageUrl ? [raw.imageUrl] : [],
           status: raw.status, questStage: raw.questStage, helper: raw.helper ?? null, requester: raw.requester ?? null, acceptedAt: raw.acceptedAt ?? null,
           agreementSnapshot: raw.agreementSnapshot, completionSubmission: raw.completionSubmission, completionReceipt: raw.completionReceipt, requesterApprovedAt: raw.requesterApprovedAt ?? null,
           helperLocation: raw.helperLocation ?? null, locationSharingEnabled: raw.locationSharingEnabled,
@@ -296,6 +296,7 @@ export default function App() {
         lastCancellation?: Request["lastCancellation"];
         rating?: number;
         imageUrl?: string;
+        imageUrls?: string[];
         status?: string | number;
         questStage?: number;
         helper?: string | null;
@@ -341,6 +342,7 @@ export default function App() {
           lastCancellation: request.lastCancellation ?? null,
           rating: request.rating ?? null,
           imageUrl: request.imageUrl ?? null,
+          imageUrls: request.imageUrls ?? (request.imageUrl ? [request.imageUrl] : []),
           status: typeof request.status === "number" ? legacyStatus[request.status] ?? "open" : request.status as Request["status"],
           questStage: request.questStage,
           helper: request.helper ?? null,
@@ -686,12 +688,13 @@ export default function App() {
           <Icon name="user" size={21} /><span>Profile</span>
         </button>
       </nav>}
-      <PostRequestDialog open={postingRequest} onClose={() => setPostingRequest(false)} onPosted={(message) => {
+        <PostRequestDialog open={postingRequest} onClose={() => setPostingRequest(false)} onPosted={(message, questId) => {
           setPostingRequest(false);
           setQuestSubmissionNotice(message);
           window.setTimeout(() => setQuestSubmissionNotice(""), 7000);
           setQuery("");
           setRequestsVersion((version) => version + 1);
+            if (questId != null) navigateQuest(questId);
         }} />
       {page === "map" && (
   <>
@@ -714,7 +717,7 @@ export default function App() {
 {(page === "help" || page === "faq") && <SupportPage page={page} onNavigate={navigate} onFeedback={() => setFeedbackOpen(true)} />}
 {(page === "terms" || page === "privacy") && <LegalPage page={page} onNavigate={navigate} />}
 
-{page === "active" && !selectedRequest && <main role={routeRequestLoading ? "status" : "alert"} className="mx-auto max-w-4xl px-5 py-16 text-center text-slate-600">{routeRequestLoading ? "Loading quest details…" : "Quest not found or no longer available."}</main>}
+        {page === "active" && !selectedRequest && <main role={routeRequestLoading ? "status" : "alert"} className="mx-auto max-w-4xl px-5 py-16 text-center text-slate-600">{routeRequestLoading ? "Loading quest details…" : "Quest not found or no longer available."}</main>}
 {page === "active" && selectedRequest && (
   <ActiveQuest
     selectedRequest={selectedRequest}
