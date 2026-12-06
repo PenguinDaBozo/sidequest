@@ -222,7 +222,7 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
           <div className="mt-8 hidden border-t border-[#BED8D4] pt-5 md:block"><button type="button" onClick={() => onSignOut?.()} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-600 hover:bg-[#EAF3F2]">Sign out</button></div>
         </div>}
       </div>
-      <div className="mt-8 border-t border-[#BED8D4] pt-4 text-xs text-slate-500"><p>Legal information</p><div className="mt-2 flex flex-wrap gap-4 font-semibold"><a href="/terms" className="hover:underline">Terms and Conditions</a><a href="/privacy" className="hover:underline">Privacy Policy</a></div></div>
+      <div aria-hidden="true" className="mt-8 min-h-[58px]" />
     </section>
   </main>;
 }
