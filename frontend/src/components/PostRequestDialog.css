@@ -54,6 +54,7 @@
 .post-request-photo-actions button:last-child { color: #b42318; }
 .post-request-add-photo { min-height: 92px; font-size: .82rem; }
 .post-request-reward-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px; }
+.post-request-reward-grid > .post-request-label { gap: 0; }
 .post-request-reward-grid > .post-request-label select { height: 44px; min-height: 44px; padding-block: 8px; }
 .post-request-money { position: relative; }
 .post-request-money > span { position: absolute; top: 50%; left: 12px; color: var(--post-muted); transform: translateY(-50%); }
