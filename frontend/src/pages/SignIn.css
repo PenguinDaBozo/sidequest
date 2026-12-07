@@ -77,24 +77,8 @@
 .landing-error { margin-top: 1.25rem; color: #7c211b; font-weight: 650; }
 .landing-footer-note { margin-top: 2.5rem; color: #174f72; font-size: .86rem; font-weight: 600; }
 .landing-object { position: absolute; z-index: 0; width: clamp(220px, 30vw, 410px); }
-.landing-bike-shadow, .landing-laundry-shadow { fill: var(--landing-shadow); opacity: var(--landing-shadow-opacity); }
-.landing-bike-wheels { fill: var(--landing-rim); stroke: var(--landing-tire); }
-.landing-bike-frame { stroke: var(--landing-art-accent); }
-.landing-bike-grips { stroke: var(--landing-grip); }
-.landing-bike-hubs { fill: var(--landing-gold); stroke: var(--landing-outline); }
-.landing-bike-chain { stroke: var(--landing-outline); }
-.landing-laundry-body { fill: var(--landing-art-accent); stroke: var(--landing-outline); }
-.landing-laundry-ribs { stroke: var(--landing-basket-ribs); }
-.landing-laundry-clothes { stroke: var(--landing-outline); }
-.landing-laundry-clothes-cream { fill: #f8f5e9; }
-.landing-laundry-clothes-gold { fill: var(--landing-gold); }
-.landing-laundry-clothes-accent { fill: var(--landing-fabric-accent); }
-.landing-laundry-clothing-detail { stroke: var(--landing-outline); opacity: .55; }
-.landing-laundry-rim { fill: #fff8e8; stroke: var(--landing-outline); }
-.landing-laundry-inner-rim { stroke: var(--landing-secondary); opacity: .65; }
-.landing-bike { top: 11%; left: -1.5%; width: clamp(220px, 28vw, 390px); transform: rotate(6deg); }
-.landing-laundry { right: -1%; bottom: 8%; width: clamp(190px, 25vw, 330px); transform: rotate(18deg); }
-.landing-cyclist-photo { position: absolute; z-index: 0; bottom: 4.25rem; left: clamp(1rem, 3.5vw, 3.5rem); width: clamp(190px, 25vw, 340px); aspect-ratio: 1.6; border: 3px solid rgb(255 255 255 / 88%); border-radius: 16px; object-fit: cover; box-shadow: 0 12px 28px rgb(16 42 58 / 22%); }
+.landing-cyclist-art { top: 11%; left: -1.5%; width: clamp(220px, 28vw, 390px); object-fit: contain; filter: drop-shadow(0 10px 8px rgb(16 42 58 / 18%)); }
+.landing-grocery-art { right: -1%; bottom: 8%; width: clamp(190px, 25vw, 330px); object-fit: contain; filter: drop-shadow(0 10px 8px rgb(16 42 58 / 18%)); }
 .landing-spark { position: absolute; z-index: 0; color: var(--landing-sparkle); pointer-events: none; }
 .landing-spark-one {
   top: 24%;
@@ -115,7 +99,7 @@
 }
 .landing-spark-two {
   bottom: 24%;
-  left: 36%;
+  left: 19%;
   width: 1.2rem;
   aspect-ratio: 1;
   background: currentColor;
@@ -137,9 +121,7 @@
   .landing-content { padding: 5rem 0 7rem; }
   .landing-content h1 { font-size: clamp(3.4rem, 15vw, 5.8rem); }
   .landing-mobile-break { display: initial; }
-  .landing-bike { top: 12%; left: -8%; width: 230px; opacity: .85; }
-  .landing-laundry { right: -10%; bottom: 8%; width: 220px; opacity: .9; }
-  .landing-cyclist-photo { bottom: 3.8rem; left: .65rem; width: clamp(118px, 37vw, 200px); border-width: 2px; border-radius: 12px; }
+  .landing-cyclist-art { top: 12%; left: -8%; width: 230px; }
+  .landing-grocery-art { right: -10%; bottom: 8%; width: 220px; }
   .landing-spark-one { top: 28%; right: 10%; }
-  .landing-spark-two { left: 46%; }
 }

@@ -34,43 +34,6 @@ function AuthStartLink({ className, children }: { className: string; children: s
   );
 }
 
-function BicycleIllustration() {
-  return (
-    <svg className="landing-object landing-bike" viewBox="0 0 440 300" aria-hidden="true">
-      <ellipse className="landing-bike-shadow" cx="220" cy="267" rx="176" ry="12" />
-      <g className="landing-bike-wheels" strokeWidth="10">
-        <circle cx="105" cy="204" r="65" /><circle cx="335" cy="204" r="65" />
-      </g>
-      <g className="landing-bike-frame" fill="none" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M105 204h108l-42-80h108l56 80" />
-        <path d="M105 204 171 124m42 80 66-80" />
-        <path d="M171 124 160 91m119 33 12-33m0 0h31" />
-      </g>
-      <path className="landing-bike-grips" d="M139 91h40m105 0h30" strokeWidth="10" strokeLinecap="round" />
-      <g className="landing-bike-hubs" strokeWidth="4">
-        <circle cx="105" cy="204" r="7" /><circle cx="335" cy="204" r="7" /><circle cx="213" cy="204" r="10" />
-      </g>
-      <path className="landing-bike-chain" d="m213 204 18 17m-18-17-16-18" fill="none" strokeWidth="5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function LaundryIllustration() {
-  return (
-    <svg className="landing-object landing-laundry" viewBox="0 0 360 320" aria-hidden="true">
-      <ellipse className="landing-laundry-shadow" cx="180" cy="286" rx="115" ry="12" />
-      <path className="landing-laundry-body" d="M91 148 269 148 246 274Q180 293 114 274Z" strokeWidth="7" strokeLinejoin="round" />
-      <path className="landing-laundry-ribs" d="M119 184h22m17 0h22m17 0h22m17 0h16M116 211h22m17 0h22m17 0h22m17 0h15M113 238h22m17 0h22m17 0h22m17 0h12M117 261h21m17 0h21m17 0h21m17 0h10" fill="none" strokeWidth="7" strokeLinecap="round" />
-      <path className="landing-laundry-clothes landing-laundry-clothes-cream" d="m103 143 20-38 16-9 26 10 19 36-16 13-52-3Z" strokeWidth="5" strokeLinejoin="round" />
-      <path className="landing-laundry-clothes landing-laundry-clothes-gold" d="m156 143 22-52 18-10 39 22 17 38-19 17-48-3Z" strokeWidth="5" strokeLinejoin="round" />
-      <path className="landing-laundry-clothes landing-laundry-clothes-accent" d="m208 145 21-39 20-10 31 22 7 26-21 15-42-5Z" strokeWidth="5" strokeLinejoin="round" />
-      <path className="landing-laundry-clothing-detail" d="m122 106 23 8 12 25m22-41 25 15 17 26m20-23 17 16" fill="none" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      <path className="landing-laundry-rim" d="M83 147Q180 112 277 147L267 166Q180 139 93 166Z" strokeWidth="6" strokeLinejoin="round" />
-      <path className="landing-laundry-inner-rim" d="M107 170Q180 188 253 170" fill="none" strokeWidth="4" />
-    </svg>
-  );
-}
-
 export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
   return (
     <main className="landing-page">
@@ -82,9 +45,8 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
           <AuthStartLink className="landing-header-login">Sign in</AuthStartLink>
         </div>
       </header>
-      <BicycleIllustration />
-      <LaundryIllustration />
-      <img className="landing-cyclist-photo" src="/images/landing-cyclist.png" alt="Cyclist riding along a road" />
+      <img className="landing-object landing-cyclist-art" src="/images/landing-cyclist-cutout.png" alt="" aria-hidden="true" />
+      <img className="landing-object landing-grocery-art" src="/images/landing-groceries.png" alt="" aria-hidden="true" />
       <span className="landing-spark landing-spark-one" aria-hidden="true" />
       <span className="landing-spark landing-spark-two" aria-hidden="true" />
 
