@@ -84,6 +84,7 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
       </header>
       <BicycleIllustration />
       <LaundryIllustration />
+      <img className="landing-cyclist-photo" src="/images/landing-cyclist.png" alt="Cyclist riding along a road" />
       <span className="landing-spark landing-spark-one" aria-hidden="true" />
       <span className="landing-spark landing-spark-two" aria-hidden="true" />
 

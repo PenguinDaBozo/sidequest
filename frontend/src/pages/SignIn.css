@@ -94,6 +94,7 @@
 .landing-laundry-inner-rim { stroke: var(--landing-secondary); opacity: .65; }
 .landing-bike { top: 11%; left: -1.5%; width: clamp(220px, 28vw, 390px); transform: rotate(6deg); }
 .landing-laundry { right: -1%; bottom: 8%; width: clamp(190px, 25vw, 330px); transform: rotate(18deg); }
+.landing-cyclist-photo { position: absolute; z-index: 0; bottom: 4.25rem; left: clamp(1rem, 3.5vw, 3.5rem); width: clamp(190px, 25vw, 340px); aspect-ratio: 1.6; border: 3px solid rgb(255 255 255 / 88%); border-radius: 16px; object-fit: cover; box-shadow: 0 12px 28px rgb(16 42 58 / 22%); }
 .landing-spark { position: absolute; z-index: 0; color: var(--landing-sparkle); pointer-events: none; }
 .landing-spark-one {
   top: 24%;
@@ -114,7 +115,7 @@
 }
 .landing-spark-two {
   bottom: 24%;
-  left: 19%;
+  left: 36%;
   width: 1.2rem;
   aspect-ratio: 1;
   background: currentColor;
@@ -138,5 +139,7 @@
   .landing-mobile-break { display: initial; }
   .landing-bike { top: 12%; left: -8%; width: 230px; opacity: .85; }
   .landing-laundry { right: -10%; bottom: 8%; width: 220px; opacity: .9; }
+  .landing-cyclist-photo { bottom: 3.8rem; left: .65rem; width: clamp(118px, 37vw, 200px); border-width: 2px; border-radius: 12px; }
   .landing-spark-one { top: 28%; right: 10%; }
+  .landing-spark-two { left: 46%; }
 }
