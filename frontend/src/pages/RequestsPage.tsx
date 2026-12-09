@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { apiFetch } from "../api";
 import Icon, { type IconName } from "../components/Icon";
+import Avatar from "../components/Avatar";
 import { categories as availableCategories, type Request } from "../data/requests";
 import { isWithinMITCampus } from "../data/addressPolicy";
 import useMobileViewport from "../hooks/useMobileViewport";
@@ -8,6 +9,8 @@ import type { MapSelection } from "./ExploreTasks";
 
 export type QuestSort = "recommended" | "newest" | "oldest" | "highest-reward" | "highest-rating" | "closest" | "ending-soon";
 type Coordinates = { lat: number; lng: number };
+type HelperAvailability = { active: boolean; categories: string[]; region: string | null; note: string; expiresAt: string | null };
+type AvailableHelper = { kerb: string; name: string; pfp: string | null; categories: string[]; region: string; note: string; expiresAt: string };
 type QuestPreferences = { preferredQuestCategories: string[]; preferredQuestDistanceKm: number | null; preferredQuestCampusArea: string | null; questRecommendationsEnabled: boolean; preferredQuestSort: QuestSort; distanceUnit: "miles" | "kilometers" };
 type Props = {
   requests: Request[];
@@ -25,10 +28,14 @@ type Props = {
   onRetry: () => void;
   onPost: () => void;
   onViewQuest: (id: string | number) => void;
+  onViewPerson: (kerb: string) => void;
   renderMap: (quests: Request[], selection: MapSelection) => ReactNode;
 };
 
 const defaultPreferences: QuestPreferences = { preferredQuestCategories: [], preferredQuestDistanceKm: null, preferredQuestCampusArea: null, questRecommendationsEnabled: true, preferredQuestSort: "recommended", distanceUnit: "miles" };
+const helperCategories = ["Delivery", "Moving", "Home Help", "Tech", "Academic"];
+const helperRegions = ["MIT campus", "Kendall Square", "Central Square", "Harvard Square"];
+const emptyAvailability: HelperAvailability = { active: false, categories: ["Delivery"], region: "MIT campus", note: "", expiresAt: null };
 const sortOptions: [QuestSort, string][] = [
   ["recommended", "Recommended"], ["newest", "Newest first"], ["oldest", "Oldest first"],
   ["highest-reward", "Highest reward"], ["highest-rating", "Highest rating"], ["closest", "Nearest to me"], ["ending-soon", "Ending soon"],
@@ -60,9 +67,18 @@ function dueText(value: string) {
   return day + ", " + timeFormat.format(due);
 }
 
-export default function RequestsPage({ requests, query, category, sort, currentKerb, currentLocation, loading, error, onSearch, onCategory, onSort, onChooseLocation, onRetry, onPost, onViewQuest, renderMap }: Props) {
+export default function RequestsPage({ requests, query, category, sort, currentKerb, currentLocation, loading, error, onSearch, onCategory, onSort, onChooseLocation, onRetry, onPost, onViewQuest, onViewPerson, renderMap }: Props) {
   const [preferences, setPreferences] = useState(defaultPreferences);
   const [preferencesUnavailable, setPreferencesUnavailable] = useState(false);
+  const [myAvailability, setMyAvailability] = useState<HelperAvailability>(emptyAvailability);
+  const [availableHelpers, setAvailableHelpers] = useState<AvailableHelper[]>([]);
+  const [availabilityOpen, setAvailabilityOpen] = useState(false);
+  const [availabilitySaving, setAvailabilitySaving] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState("");
+  const [availabilityLoaded, setAvailabilityLoaded] = useState(false);
+  const [availabilityCategories, setAvailabilityCategories] = useState<string[]>(["Delivery"]);
+  const [availabilityRegion, setAvailabilityRegion] = useState("MIT campus");
+  const [availabilityNote, setAvailabilityNote] = useState("");
   const [areaIds, setAreaIds] = useState<string[] | null>(null);
   const [expanded, setExpanded] = useState(false);
   const resultsScroll = useRef<HTMLDivElement>(null);
@@ -136,6 +152,64 @@ export default function RequestsPage({ requests, query, category, sort, currentK
       .catch(() => { if (!controller.signal.aborted) setPreferencesUnavailable(true); });
     return () => controller.abort();
   }, []);
+
+  const loadAvailability = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const [mineResponse, helpersResponse] = await Promise.all([
+        apiFetch("/api/profile/availability", { signal }),
+        apiFetch("/api/helpers/available", { signal }),
+      ]);
+      if (!mineResponse.ok || !helpersResponse.ok) throw new Error("Couldn’t load helper availability.");
+      const [mine, helpers] = await Promise.all([mineResponse.json(), helpersResponse.json()]);
+      if (signal?.aborted) return;
+      const data = mine.data as HelperAvailability;
+      setMyAvailability({ ...emptyAvailability, ...data });
+      setAvailabilityCategories(data.categories?.length ? data.categories : ["Delivery"]);
+      setAvailabilityRegion(data.region ?? "MIT campus");
+      setAvailabilityNote(data.note ?? "");
+      setAvailableHelpers(Array.isArray(helpers.data) ? helpers.data : []);
+      setAvailabilityError("");
+      setAvailabilityLoaded(true);
+    } catch (reason) {
+      if (!signal?.aborted) {
+        setAvailabilityError(reason instanceof Error ? reason.message : "Couldn’t load helper availability.");
+        setAvailabilityLoaded(true);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAvailability(controller.signal);
+    return () => controller.abort();
+  }, [loadAvailability]);
+
+  useEffect(() => {
+    if (!myAvailability.active || !myAvailability.expiresAt) return;
+    const remaining = new Date(myAvailability.expiresAt).getTime() - Date.now();
+    if (remaining <= 0) { void loadAvailability(); return; }
+    const timer = window.setTimeout(() => void loadAvailability(), remaining + 50);
+    return () => window.clearTimeout(timer);
+  }, [myAvailability.active, myAvailability.expiresAt, loadAvailability]);
+
+  async function saveAvailability(active: boolean) {
+    setAvailabilitySaving(true);
+    setAvailabilityError("");
+    try {
+      const response = await apiFetch("/api/profile/availability", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(active ? { active, categories: availabilityCategories, region: availabilityRegion, note: availabilityNote } : { active }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.msg ?? "Couldn’t update your availability.");
+      setMyAvailability({ ...emptyAvailability, ...result.data });
+      setAvailabilityOpen(false);
+      await loadAvailability();
+    } catch (reason) {
+      setAvailabilityError(reason instanceof Error ? reason.message : "Couldn’t update your availability.");
+    } finally { setAvailabilitySaving(false); }
+  }
 
   const items = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -233,6 +307,45 @@ export default function RequestsPage({ requests, query, category, sort, currentK
       </div>
       </div>
       <div id="marketplace-results-content" ref={resultsScroll} className="marketplace-results-content" tabIndex={0} role="region" aria-label="Quest list">
+      <section className="helpers-available" aria-labelledby="helpers-available-title">
+        <div className="helpers-available-heading">
+          <div>
+            <h3 id="helpers-available-title">People ready to help</h3>
+            <p>{availabilityLoaded ? `${availableHelpers.length} ${availableHelpers.length === 1 ? "student" : "students"} available now` : "Checking who’s available…"}</p>
+          </div>
+          {!myAvailability.active && !availabilityOpen && <button type="button" className="helpers-availability-action" onClick={() => setAvailabilityOpen(true)}>I can help</button>}
+          {myAvailability.active && !availabilityOpen && <span className="helpers-online-badge"><span aria-hidden="true" />You’re available</span>}
+        </div>
+
+        {availabilityError && <p className="helpers-availability-error" role="alert">{availabilityError}</p>}
+
+        {availabilityOpen && <div className="helpers-availability-form">
+          <div className="helpers-form-topline"><strong>Set your availability</strong><span>Visible to MIT students · turns off after 2 hours</span></div>
+          <fieldset>
+            <legend>What can you help with?</legend>
+            <div className="helpers-category-options">{helperCategories.map(value => <button key={value} type="button" aria-pressed={availabilityCategories.includes(value)} onClick={() => setAvailabilityCategories(current => current.includes(value) ? current.filter(item => item !== value) : [...current, value])}>{value}</button>)}</div>
+          </fieldset>
+          <label className="helpers-area-select">Campus area<select value={availabilityRegion} onChange={event => setAvailabilityRegion(event.target.value)}>{helperRegions.map(area => <option key={area}>{area}</option>)}</select></label>
+          <label className="helpers-note-label">A quick note <span>Optional</span><input maxLength={140} value={availabilityNote} onChange={event => setAvailabilityNote(event.target.value)} placeholder="e.g. Heading toward Kendall, can pick something up" /></label>
+          <div className="helpers-form-footer"><span>Your exact location stays private.</span><div className="helpers-form-actions">{myAvailability.active && <button type="button" className="helpers-cancel-action" onClick={() => setAvailabilityOpen(false)}>Cancel</button>}<button type="button" className="helpers-availability-action" disabled={availabilitySaving || !availabilityCategories.length} onClick={() => void saveAvailability(true)}>{availabilitySaving ? "Saving…" : myAvailability.active ? "Save changes" : "Go available"}</button></div></div>
+        </div>}
+
+        {myAvailability.active && !availabilityOpen && <div className="helpers-active-summary">
+          <span><Icon name="location" size={16} />{myAvailability.region} · {myAvailability.categories.join(", ")}</span>
+          {myAvailability.note && <p>{myAvailability.note}</p>}
+          <div><button type="button" onClick={() => setAvailabilityOpen(true)}>Edit availability</button><button type="button" disabled={availabilitySaving} onClick={() => void saveAvailability(false)}>{availabilitySaving ? "Updating…" : "Go offline"}</button></div>
+        </div>}
+
+        {!availabilityOpen && availableHelpers.length > 0 && <ul className="helpers-available-list">
+          {availableHelpers.map(helper => <li key={helper.kerb}><button type="button" className="helpers-person" onClick={() => onViewPerson(helper.kerb)}>
+            <Avatar initials={helper.name.split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase()} imageUrl={helper.pfp} />
+            <span className="helpers-person-copy"><strong>{helper.name}</strong><span>{helper.region} · {helper.categories.slice(0, 2).join(", ")}</span>{helper.note && <span className="helpers-person-note">{helper.note}</span>}</span>
+            <Icon name="chevron" size={17} />
+          </button></li>)}
+        </ul>}
+        {!availabilityOpen && availabilityLoaded && availableHelpers.length === 0 && <p className="helpers-first-online">Be the first to let campus know you’re ready to help.</p>}
+      </section>
+
       {sortBy === "closest" && !currentLocation && <p className="marketplace-location-note">Showing newest until you <button type="button" onClick={onChooseLocation}>choose a location</button>.</p>}
       {sortBy === "recommended" && (preferencesUnavailable || !preferences.questRecommendationsEnabled) && <p className="marketplace-location-note">Showing newest quests first.</p>}
 

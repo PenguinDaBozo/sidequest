@@ -640,6 +640,7 @@ export default function App() {
         onRetry={() => setRequestsVersion(version => version + 1)}
         onPost={() => setPostingRequest(true)}
         onViewQuest={navigateQuest}
+        onViewPerson={kerb => navigate("users", kerb)}
         renderMap={(quests, selection) => <ExploreTasks
           requests={quests}
           activeRequests={activeMapQuests}

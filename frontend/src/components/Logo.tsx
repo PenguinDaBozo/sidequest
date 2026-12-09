@@ -13,8 +13,8 @@ export default function Logo({ decorative = false }: { decorative?: boolean }) {
       fontFamily='"Inter Variable", Inter, sans-serif'
       fontSize="77.86"
       fontWeight="700"
-      fontVariationSettings="'opsz' 14, 'wght' 700"
       letterSpacing="-.08em"
+      style={{ fontVariationSettings: "'opsz' 14, 'wght' 700" }}
     >
       <tspan x="148.74" y="67.26">Busy</tspan>
       <tspan x="148.74" y="128.26">Beaver</tspan>

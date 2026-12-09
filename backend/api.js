@@ -864,6 +864,38 @@ function initializeApi(runtimeEnv = {}) {
         catch (error) { next(error); }
     });
 
+    app.get("/api/profile/availability", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        try {
+            const availability = await db.getHelperAvailability(req.auth);
+            if (!availability) return res.status(404).json({ msg: "Your profile could not be found." });
+            return res.json({ data: availability });
+        } catch (error) { next(error); }
+    });
+
+    app.patch("/api/profile/availability", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        const body = req.body ?? {};
+        if (typeof body.active !== "boolean"
+            || (body.active && (!Array.isArray(body.categories) || body.categories.length < 1 || body.categories.length > discovery.QUEST_CATEGORIES.length
+                || body.categories.some(value => !discovery.QUEST_CATEGORIES.includes(value))
+                || typeof body.region !== "string" || !discovery.CAMPUS_REGIONS.includes(body.region)
+                || typeof body.note !== "string" || body.note.length > 140))) {
+            return res.status(400).json({ msg: "Choose at least one quest type, a campus area, and a note under 140 characters." });
+        }
+        try {
+            if (!await db.updateHelperAvailability(req.auth, body)) return res.status(404).json({ msg: "Your profile could not be found." });
+            const availability = await db.getHelperAvailability(req.auth);
+            return res.json({ result: "success", data: availability });
+        } catch (error) { next(error); }
+    });
+
+    app.get("/api/helpers/available", async (req, res, next) => {
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });
+        try { return res.json({ data: await db.getAvailableHelpers(req.auth) }); }
+        catch (error) { next(error); }
+    });
+
     app.patch("/api/profile/discovery", async (req, res, next) => {
         if (rateLimited(req, res, "discovery-preferences", 20)) return;
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "You need to log in first." });

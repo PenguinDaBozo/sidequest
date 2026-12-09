@@ -30,6 +30,7 @@ function PrivacyContent() {
 export default function LegalPage({ page, onNavigate }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const isTerms = page === "terms";
+  const legalDraftReviewNotice = "This draft needs owner and appropriate legal review before publication.";
 
   useEffect(() => { heading.current?.focus(); }, [page]);
 

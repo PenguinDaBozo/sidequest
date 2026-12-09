@@ -1790,6 +1790,84 @@ class DBController {
         } : null;
     }
 
+    async updateHelperAvailability(actor, availability) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId) || !availability || typeof availability.active !== "boolean") return false;
+        const userId = new ObjectId(identity.userId);
+        const user = await this.users.findOne({ _id: userId }, { projection: { _id: 1 } });
+        if (!user) return false;
+        if (!availability.active) {
+            await this.users.updateOne({ _id: userId }, { $set: { availableForQuests: false, availabilityExpiresAt: null } });
+            return true;
+        }
+        const categories = availability.categories;
+        const region = availability.region;
+        const note = availability.note;
+        if (!Array.isArray(categories) || categories.length < 1 || categories.length > QUEST_CATEGORIES.length
+            || categories.some(category => !QUEST_CATEGORIES.includes(category))
+            || !CAMPUS_REGIONS.includes(region) || typeof note !== "string" || note.length > 140) return false;
+        const now = new Date();
+        const expiresAt = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+        const result = await this.users.updateOne({ _id: userId }, { $set: {
+            availableForQuests: true,
+            availabilityCategories: [...new Set(categories)],
+            availabilityCampusRegion: region,
+            availabilityNote: sanitizeText(note, 140),
+            availabilityExpiresAt: expiresAt,
+            availabilityUpdatedAt: now,
+        } });
+        return result.matchedCount === 1;
+    }
+
+    async getHelperAvailability(actor) {
+        const identity = actorIdentity(actor);
+        if (!schemas.objectId(identity.userId)) return null;
+        const user = await this.users.findOne({ _id: new ObjectId(identity.userId) }, { projection: {
+            availableForQuests: 1, availabilityCategories: 1, availabilityCampusRegion: 1, availabilityNote: 1, availabilityExpiresAt: 1,
+        } });
+        if (!user) return null;
+        const active = user.availableForQuests === true && user.availabilityExpiresAt instanceof Date && user.availabilityExpiresAt > new Date();
+        return {
+            active,
+            categories: active && Array.isArray(user.availabilityCategories) ? user.availabilityCategories.filter(value => QUEST_CATEGORIES.includes(value)) : [],
+            region: active && CAMPUS_REGIONS.includes(user.availabilityCampusRegion) ? user.availabilityCampusRegion : null,
+            note: active ? sanitizeText(user.availabilityNote ?? "", 140) : "",
+            expiresAt: active ? user.availabilityExpiresAt : null,
+        };
+    }
+
+    async getAvailableHelpers(viewer) {
+        const viewerIdentity = actorIdentity(viewer);
+        const viewerId = schemas.objectId(viewerIdentity.userId) ? new ObjectId(viewerIdentity.userId) : null;
+        const viewerRecord = await this.users.findOne(viewerId ? { _id: viewerId } : { kerb: viewerIdentity.kerb }, { projection: { _id: 1, kerb: 1, blocked: 1, blockedUserIds: 1 } });
+        if (!viewerRecord) return [];
+        const now = new Date();
+        const candidates = await this.users.find({
+            availableForQuests: true,
+            availabilityExpiresAt: { $gt: now },
+            publicDiscoveryEnabled: { $ne: false },
+            moderationStatus: { $nin: ["suspended", "permanently_suspended", "deactivated", "deleted"] },
+            deletedAt: null,
+            deactivatedAt: null,
+        }, { projection: {
+            _id: 1, kerb: 1, name: 1, pfp: 1, blocked: 1, blockedUserIds: 1,
+            availabilityCategories: 1, availabilityCampusRegion: 1, availabilityNote: 1, availabilityExpiresAt: 1,
+        } }).sort({ availabilityUpdatedAt: -1 }).limit(50).toArray();
+        return candidates.filter(user => user.kerb && CAMPUS_REGIONS.includes(user.availabilityCampusRegion)
+            && !(viewerRecord.blockedUserIds ?? []).some(id => String(id) === String(user._id))
+            && !(user.blockedUserIds ?? []).some(id => String(id) === String(viewerRecord._id))
+            && !(viewerRecord.blocked ?? []).includes(user.kerb)
+            && !(user.blocked ?? []).includes(viewerRecord.kerb)).map(user => ({
+                kerb: user.kerb,
+                name: user.name ?? user.kerb,
+                pfp: user.pfp ? `/api/images/${user.pfp}` : null,
+                categories: Array.isArray(user.availabilityCategories) ? user.availabilityCategories.filter(value => QUEST_CATEGORIES.includes(value)) : [],
+                region: user.availabilityCampusRegion,
+                note: sanitizeText(user.availabilityNote ?? "", 140),
+                expiresAt: user.availabilityExpiresAt,
+            }));
+    }
+
     static get REVIEW_TAGS() { return REVIEW_TAGS; }
     static get REVIEW_REPORT_REASONS() { return REVIEW_REPORT_REASONS; }
     static get REVIEW_REPORT_ACTIONS() { return ["hide", "keep"]; }
