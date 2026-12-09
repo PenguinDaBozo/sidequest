@@ -10,7 +10,7 @@ import "./DropoffPicker.css";
 type BuildingType = "House" | "Apartment" | "Office" | "Hotel" | "Other";
 export type SavedAddress = { id: string; address: string; label: string; instructions: string; buildingType: BuildingType; lat?: number; lng?: number; provider?: string; providerPlaceId?: string; buildingName?: string; buildingId?: string; roomNumber?: string; roomNumberSource?: "user_provided"; locationType?: "mit_building" | "campus_location" | "street_address"; displayLabel?: string; streetAddress?: string; additionalInstructions?: string; suggestionTitle?: string; suggestionSubtitle?: string };
 type PhotonFeature = { geometry?: { coordinates?: [number, number] }; properties?: { name?: string; ref?: string; osm_value?: string; housenumber?: string; street?: string; district?: string; locality?: string; city?: string; county?: string; state?: string; postcode?: string; country?: string; osm_id?: number; osm_type?: string } };
-type Props = { onClose: () => void; onSelectAddress: (address: SavedAddress | null) => void };
+type Props = { purpose: "saved" | "nearby"; onClose: () => void; onSelectAddress: (address: SavedAddress | null) => void };
 const STORAGE_KEY = "sidequest-saved-dropoffs";
 const BUILDING_TYPES: BuildingType[] = ["House", "Apartment", "Office", "Hotel", "Other"];
 
@@ -21,7 +21,7 @@ function readAddresses(): SavedAddress[] {
   } catch { return []; }
 }
 
-export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
+export default function DropoffPicker({ purpose, onClose: closePicker, onSelectAddress }: Props) {
   const [addresses, setAddresses] = useState(readAddresses);
   const [selectedId, setSelectedId] = useState(() => localStorage.getItem("sidequest-selected-dropoff") ?? "");
   const [detail, setDetail] = useState<SavedAddress | null>(null);
@@ -30,6 +30,16 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [error, setError] = useState("");
   const preview = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  function onClose() {
+    dialog.current?.close();
+    closePicker();
+  }
 
   useEffect(() => {
     if (!detail || !preview.current || typeof detail.lat !== "number" || typeof detail.lng !== "number") return;
@@ -226,11 +236,11 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
     }, { enableHighAccuracy: false, timeout: 25000, maximumAge: 120000 });
   }
 
-  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#102A3A]/35 p-4" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <section role="dialog" aria-modal="true" aria-labelledby="dropoff-title" className="dropoff-drawer flex h-[min(760px,calc(100dvh-2rem))] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#BED8D4] bg-[#F7F9F9] text-[#102A3A] shadow-2xl">
+  return <dialog ref={dialog} aria-labelledby="dropoff-title" className="location-dialog" onCancel={event => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="dropoff-drawer flex h-[min(660px,calc(100dvh-2rem))] w-full flex-col overflow-hidden bg-[var(--sq-surface)] text-[var(--sq-text)]">
       <header className="flex items-center justify-between border-b border-[#BED8D4] px-5 py-4">
-        <div className="flex items-center gap-3">{detail && <button type="button" onClick={() => { setDetail(null); setError(""); }} aria-label="Back to saved addresses" className="rounded-[5px] p-2 hover:bg-[#BED8D4]/40"><Icon name="arrow" /></button>}<h2 id="dropoff-title" className="text-xl font-extrabold">{detail ? "Address details" : "Drop-off location"}</h2></div>
-        <button onClick={onClose} aria-label="Close locations" className="rounded-[5px] p-2 hover:bg-[#BED8D4]/40"><Icon name="x" /></button>
+        <div className="flex items-center gap-3">{detail && <button type="button" onClick={() => { setDetail(null); setError(""); }} aria-label="Back to saved addresses" className="product-icon-button"><Icon name="arrow" /></button>}<h2 id="dropoff-title" className="text-xl font-extrabold">{detail ? "Address details" : purpose === "nearby" ? "Search near" : "Saved locations"}</h2></div>
+        <button type="button" onClick={onClose} aria-label="Close locations" className="product-icon-button" autoFocus><Icon name="x" /></button>
       </header>
 
       {detail ? <div className="flex-1 overflow-y-auto p-5">
@@ -253,7 +263,7 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
         </label>
         {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       </div> : <div className="flex flex-1 flex-col overflow-y-auto p-5">
-        <AddressLookup id="dropoff-picker-address" label="Search for a drop-off location" placeholder="MIT building, campus landmark, or street address" onSelect={address => { setError(""); if (address) openSuggestedAddress(address); }} onUseTypedAddress={address => void useTypedAddress(address)} />
+        <AddressLookup id="dropoff-picker-address" label="Find a location" placeholder="MIT building, campus landmark, or street address" onSelect={address => { setError(""); if (address) openSuggestedAddress(address); }} onUseTypedAddress={address => void useTypedAddress(address)} />
         <button type="button" onClick={useCurrentLocation} disabled={locationBusy} className="mt-3 flex w-full items-center gap-2 py-1 text-left text-sm font-bold text-[#08679e] disabled:cursor-wait"><Icon name="location" size={18} />Use my current location{locationBusy && <span role="status" aria-label="Finding your location" className="ml-1 h-4 w-4 animate-spin rounded-full border-2 border-[#08679e] border-t-transparent" />}</button>
         {suggestionsLoading && <p role="status" className="mt-2 text-xs text-slate-500">Resolving saved address…</p>}
         {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
@@ -263,7 +273,7 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
             <button type="button" onClick={() => select(address)} className="flex min-w-0 flex-1 items-center gap-3 text-left"><Icon name="location" size={19} /><span className="min-w-0"><span className="block font-bold">{address.label || address.buildingType}</span><span className="block truncate text-xs text-slate-500">{address.address}</span></span></button>
             <button type="button" onClick={() => openEditor(address)} disabled={typeof address.lat !== "number" || typeof address.lng !== "number"} aria-label={`Edit ${address.label || "address"}`} className="rounded-[5px] p-2 text-[#08679e] hover:bg-[#BED8D4]/40 disabled:opacity-40"><Icon name="edit" size={18} /></button>
           </div>
-        </article>)}</div> : <div className="flex flex-1 items-center justify-center"><p className="max-w-xs text-center text-sm text-slate-600">Add an address to save a drop-off location.</p></div>}
+        </article>)}</div> : <div className="flex flex-1 items-center justify-center"><p className="max-w-xs text-center text-sm text-slate-600">Add a place to use for distance sorting or to prefill a delivery.</p></div>}
       </div>}
 
       <footer className="border-t border-[#BED8D4] bg-white p-5">
@@ -273,5 +283,5 @@ export default function DropoffPicker({ onClose, onSelectAddress }: Props) {
         </div>
       </footer>
     </section>
-  </div>;
+  </dialog>;
 }

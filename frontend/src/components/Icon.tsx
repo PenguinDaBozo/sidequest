@@ -3,6 +3,7 @@ export type IconName =
   | "arrow"
   | "bell"
   | "bookmark"
+  | "box"
   | "bike"
   | "bolt"
   | "check"
@@ -14,6 +15,7 @@ export type IconName =
   | "history"
   | "home"
   | "location"
+  | "list"
   | "map"
   | "menu"
   | "minus"
@@ -42,6 +44,7 @@ export default function Icon({ name, size = 20, className }: { name: IconName; s
       </>
     ),
     bookmark: <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-4-6 4Z" />,
+    box: <><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Z"/><path d="m3 7 9 4 9-4M12 11v10M7.5 5l9 4"/></>,
     bike: <><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="m6 17 4-8 4 8H6l3-5h5m-4-3h3"/></>,
     bolt: <path d="m13 2-9 12h7l-1 8 9-12h-7l1-8Z" />,
     check: <path d="m5 12 4 4L19 6" />,
@@ -62,6 +65,7 @@ export default function Icon({ name, size = 20, className }: { name: IconName; s
       </>
     ),
     map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z" /><path d="M9 3v15M15 6v15" /></>,
+    list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
     menu: <path d="M4 7h16M4 12h16M4 17h16" />,
     minus: <path d="M5 12h14" />,
     plus: <path d="M12 5v14M5 12h14" />,

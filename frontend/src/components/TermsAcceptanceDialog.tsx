@@ -76,21 +76,21 @@ export default function TermsAcceptanceDialog({ onAccepted, onSignOut }: Props) 
     ref={dialog}
     aria-labelledby="terms-acceptance-title"
     aria-describedby="terms-acceptance-description"
-    className="border-t-4 border-t-[var(--sq-brand)] m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-1rem)] max-w-3xl overflow-hidden rounded-2xl border border-[var(--sq-border)] bg-[var(--sq-surface-raised)] p-0 text-[var(--sq-text)] shadow-2xl backdrop:bg-[#102A3A]/60 sm:w-[calc(100%-2rem)]"
+    className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-1rem)] max-w-3xl overflow-hidden rounded-2xl border border-[var(--sq-border)] bg-[var(--sq-surface-raised)] p-0 text-[var(--sq-text)] shadow-2xl backdrop:bg-[#102A3A]/60 sm:w-[calc(100%-2rem)]"
   >
     <section className="grid h-[min(46rem,calc(100dvh-2.5rem))] grid-rows-[auto_minmax(5rem,1fr)_auto] gap-4 overflow-y-auto p-4 sm:gap-5 sm:p-7">
       <header className="rounded-xl bg-[var(--sq-surface-soft)] px-4 py-3 sm:px-5 sm:py-4">
-        <h1 id="terms-acceptance-title" className="text-xl font-extrabold sm:text-3xl">Read and accept SideQuest’s Terms</h1>
+        <h1 id="terms-acceptance-title" className="text-xl font-extrabold sm:text-3xl">Read and accept Busy Beaver’s Terms</h1>
         <p id="terms-acceptance-description" className="mt-2 text-sm leading-relaxed text-[var(--sq-text-muted)]">Read the current Terms and Conditions below. Scroll to the end to enable the acceptance checkbox.</p>
       </header>
-      <div ref={termsBody} onScroll={trackReading} tabIndex={0} aria-label="SideQuest Terms and Conditions" className="legal-content min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-[var(--sq-border)] bg-[var(--sq-surface)] p-4 text-sm leading-relaxed sm:p-5">
+      <div ref={termsBody} onScroll={trackReading} tabIndex={0} aria-label="Busy Beaver Terms and Conditions" className="legal-content min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-[var(--sq-border)] bg-[var(--sq-surface)] p-4 text-sm leading-relaxed sm:p-5">
         <p role="note" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 font-semibold text-amber-950">{legalDraftReviewNotice}</p>
         <TermsContent />
       </div>
       <footer className="grid gap-3 border-t border-[var(--sq-border)] pt-3">
         <label className={`flex items-start gap-3 text-sm font-semibold ${hasReadTerms ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}>
           <input type="checkbox" checked={accepted} disabled={!hasReadTerms || saving} onChange={event => setAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#08679e]" />
-          <span>I have read the Terms and agree to follow these rules while using SideQuest.</span>
+          <span>I have read the Terms and agree to follow these rules while using Busy Beaver.</span>
         </label>
         <p role="status" className="text-xs text-[var(--sq-text-muted)]">{hasReadTerms ? "Check the box to enable Accept and continue." : "Scroll to the end to unlock the checkbox."}</p>
         {error && <p role="alert" className="text-sm font-semibold text-red-700">{error}</p>}

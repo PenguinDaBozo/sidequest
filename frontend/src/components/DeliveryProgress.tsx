@@ -25,11 +25,12 @@ type Props = {
   onRefresh: () => void;
   onQuestUpdate?: (quest: Partial<Request>) => void;
   now: number;
+  nextStep?: ReactNode;
   contact: ReactNode;
   details: ReactNode;
 };
 
-export default function DeliveryProgress({ quest: incomingQuest, requester, helper, currentKerb, route, getLocation, onRefresh, onQuestUpdate, now, contact, details }: Props) {
+export default function DeliveryProgress({ quest: incomingQuest, requester, helper, currentKerb, route, getLocation, onRefresh, onQuestUpdate, now, nextStep, contact, details }: Props) {
   const [latestQuest, setLatestQuest] = useState<Partial<Request> | null>(null);
   const quest = latestQuest ? { ...incomingQuest, ...latestQuest } : incomingQuest;
   const [busy, setBusy] = useState(false);
@@ -64,7 +65,7 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
   const canCorrect = isHelper && !pending && ((active && stage === "picked_up") || (reviewing && stage === "delivered"));
   const current = finished ? 9 : awaitingPayment ? 7 : reviewing ? 6 : index;
   const compactPhase = finished || awaitingPayment ? 3 : reviewing ? 2 : index > 0 ? 1 : 0;
-  const statusHeading = quest.status === "disputed" ? "Delivery disputed" : quest.status === "cancelled" ? "Delivery cancelled" : finished ? "Quest completed" : awaitingPayment ? "Awaiting external payment" : reviewing ? "Awaiting requester confirmation" : isRequester ? requesterHeadings[index] : labels[index];
+  const statusHeading = quest.status === "disputed" ? "Delivery disputed" : quest.status === "cancelled" ? "Delivery cancelled" : finished ? "Quest complete" : quest.status === "payment_sent" ? "Reward reported sent" : awaitingPayment ? "Waiting for reward" : reviewing ? "Waiting for completion review" : isRequester ? requesterHeadings[index] : labels[index];
   const timeline = [
     ...deliveryStages.map((key, i) => ({ label: labels[i], at: quest.deliveryMilestones?.[key] ?? (i === 0 ? quest.acceptedAt : null) })),
     { label: "Awaiting completion confirmation", at: quest.deliveryMilestones?.delivered ?? quest.completionSubmission?.submittedAt },
@@ -125,7 +126,7 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
     dialog.current?.showModal();
   }
 
-  const primaryClass = "min-h-11 w-full rounded-full bg-neutral-950 px-4 py-2 text-sm font-bold text-white hover:bg-neutral-800 disabled:opacity-60 lg:rounded-lg lg:bg-[#465f86] lg:hover:bg-[#354b6d]";
+  const primaryClass = "sq-button w-full";
   return <section className="active-delivery-progress flex min-h-0 flex-1 flex-col gap-4 text-neutral-950" aria-label="Delivery progress">
     {isRequester ? <div className="active-delivery-heading active-delivery-requester-heading grid gap-2">
       <p className="text-xs uppercase tracking-wide text-neutral-500">{quest.category}</p>
@@ -133,7 +134,7 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
         <h1 className="min-w-0 text-xl font-semibold leading-tight [overflow-wrap:anywhere]">{quest.title}</h1>
         <span className="shrink-0 text-xl font-semibold text-[#5688c2]">${quest.reward}</span>
       </div>
-      <span className="w-fit rounded-full bg-[#e9efff] px-2.5 py-1 text-xs font-semibold text-[#365d9a]" aria-live="polite">{statusHeading}</span>
+      {!nextStep && <span className="quest-state-label" aria-live="polite">{statusHeading}</span>}
       {quest.end && <p className="text-sm text-neutral-600">Due {new Date(quest.end).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
       {active && route && <p className="text-sm text-neutral-600">Estimated arrival at {index >= 3 ? "drop-off" : "pickup"} in about {route.duration}</p>}
     </div> : <div className="active-delivery-heading active-delivery-helper-heading grid gap-3">
@@ -146,7 +147,7 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
         <h1 className="min-w-0 text-xl font-semibold leading-tight [overflow-wrap:anywhere]">{quest.title}</h1>
         <span className="shrink-0 text-xl font-semibold">${quest.reward}</span>
       </div>
-      <p className="text-sm font-medium text-neutral-600" aria-live="polite">{active && stage === "accepted" ? "Head to pickup" : statusHeading}</p>
+      {!nextStep && <p className="text-sm font-medium text-neutral-600" aria-live="polite">{active && stage === "accepted" ? "Head to pickup" : statusHeading}</p>}
       {quest.end && <p className="text-sm text-neutral-600">Due {new Date(quest.end).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
       <div className="active-delivery-compact-progress md:hidden" aria-label={`Quest progress: ${["Accepted", "Working", "Review", "Payment"][compactPhase]}`}>
         <div aria-hidden="true" className="grid grid-cols-4 gap-1">{[0, 1, 2, 3].map(phase => <span key={phase} className={`h-1 rounded-full ${phase <= compactPhase ? "bg-[#5688c2]" : "bg-[#e2e4e7]"}`} />)}</div>
@@ -168,6 +169,7 @@ export default function DeliveryProgress({ quest: incomingQuest, requester, help
         </div>}
       </div>}
     </div>}
+    {nextStep}
     {contact}
     {!isRequester && details}
     {(() => {

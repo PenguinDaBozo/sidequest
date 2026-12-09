@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import WalletPage from "./WalletPage";
 import { apiFetch } from "../api";
 import { categories } from "../data/requests";
@@ -12,7 +12,7 @@ const sections: { id: SettingsTab; label: string; description: string; icon: Ico
   { id: "notifications", label: "Notifications", description: "Choose which in-app alerts appear", icon: "bell" },
   { id: "maps", label: "Maps & Navigation", description: "Route, map, and distance settings", icon: "map" },
   { id: "privacy", label: "Privacy & Safety", description: "Profile discovery and recommendations", icon: "settings" },
-  { id: "support", label: "Help & Support", description: "Get help with SideQuest", icon: "chat" },
+  { id: "support", label: "Help & Support", description: "Get help with Busy Beaver", icon: "chat" },
   { id: "payment", label: "Payment", description: "Payment method and instructions", icon: "wallet" },
 ];
 const defaultDiscovery = {
@@ -41,7 +41,9 @@ function readLocal<T extends string>(key: string, allowed: readonly T[], fallbac
 type Props = { initialTab?: SettingsTab; onSignOut?: () => void };
 export default function SettingsPage({ initialTab, onSignOut }: Props) {
   const [tab, setTab] = useState<SettingsTab>(initialTab ?? "appearance");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(() => !initialTab && window.matchMedia("(max-width: 767px)").matches);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(!initialTab);
+  const sectionButtons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
+  const detailPanel = useRef<HTMLDivElement>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => readLocal("sidequest-theme-mode", ["light", "dark", "system"], readLocal("sidequest-theme", ["light", "dark"], "light")));
   const [accent, setAccent] = useState<AccentId>(() => readLocal("sidequest-accent", accentOptions.map(item => item.id), "default"));
   const [density, setDensity] = useState<"comfortable" | "compact">(() => readLocal("sidequest-density", ["comfortable", "compact"], "comfortable"));
@@ -123,22 +125,36 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
   function resetAppearance() {
     setThemeMode("light"); setAccent("default"); setDensity("comfortable"); setAnimationsEnabled(true);
   }
-  const desktop = window.matchMedia("(min-width: 768px)").matches;
+  function openSection(section: SettingsTab) {
+    setTab(section);
+    setMobileMenuOpen(false);
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      window.scrollTo(0, 0);
+      window.requestAnimationFrame(() => detailPanel.current?.focus({ preventScroll: true }));
+    }
+  }
 
-  return <main className="settings-page min-h-[calc(100dvh-64px)] bg-[#F7F9F9] px-4 py-5 sm:px-8 sm:py-8">
-    <section className="mx-auto max-w-6xl">
-      <div className="mb-5 flex items-center gap-3">
-        {!mobileMenuOpen && <button type="button" onClick={() => setMobileMenuOpen(true)} className="grid h-10 w-10 place-items-center rounded-lg border border-[#BED8D4] md:hidden" aria-label="Back to settings menu"><Icon name="arrow" /></button>}
-        <div><h1 className="text-2xl font-extrabold">Settings</h1><p className="mt-1 text-sm text-slate-600 md:hidden">{mobileMenuOpen ? "Choose a setting" : activeSection.description}</p></div>
+  function backToSections() {
+    setMobileMenuOpen(true);
+    window.scrollTo(0, 0);
+    window.requestAnimationFrame(() => sectionButtons.current[tab]?.focus({ preventScroll: true }));
+  }
+
+  return <main className="settings-page min-h-[calc(100dvh-64px)] px-4 py-6 sm:px-8 sm:py-9">
+    <section className="mx-auto max-w-5xl">
+      <div className="mb-6 flex items-center gap-3">
+        {!mobileMenuOpen && <button type="button" onClick={backToSections} className="product-icon-button md:hidden" aria-label="Back to settings menu"><Icon name="arrow" /></button>}
+        <div><h1 className="product-page-title">Settings</h1><p className="mt-1 text-sm text-[var(--sq-text-muted)] md:hidden">{mobileMenuOpen ? "Manage your Busy Beaver experience" : activeSection.description}</p></div>
       </div>
-      <div className="grid items-start gap-7 md:grid-cols-[230px_minmax(0,1fr)] md:gap-10">
-        {(!mobileMenuOpen || desktop) && <nav aria-label="Settings sections" className="grid content-start gap-1 border-b border-[#BED8D4] pb-4 md:border-b-0 md:border-r md:pb-0 md:pr-5">
-          {sections.map(section => <button key={section.id} type="button" aria-current={tab === section.id ? "page" : undefined} onClick={() => { setTab(section.id); setMobileMenuOpen(false); }} className={["flex min-h-12 items-center gap-3 rounded-lg border-l-4 px-3 text-left transition", tab === section.id && !mobileMenuOpen ? "border-[#08679e] bg-[#E5F1F3] text-[#08679e]" : "border-transparent text-slate-600 hover:bg-[#EAF3F2]"].join(" ")}>
-            <Icon name={section.icon} size={19} /><span className="min-w-0"><span className="block text-sm font-bold">{section.label}</span></span>
+      <div className="grid items-start gap-7 md:grid-cols-[220px_minmax(0,1fr)] md:gap-9">
+        <nav aria-label="Settings sections" className={"settings-sections content-start md:gap-1 " + (mobileMenuOpen ? "grid" : "hidden md:grid")}>
+          {sections.map(section => <button key={section.id} type="button" ref={element => { sectionButtons.current[section.id] = element; }} aria-current={tab === section.id ? "page" : undefined} onClick={() => openSection(section.id)} className="flex min-h-14 w-full items-center gap-3 px-2.5 py-2 text-left text-[var(--sq-text)] md:min-h-11 md:rounded-lg">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--sq-surface-soft)] text-[var(--sq-link)] md:size-auto md:bg-transparent"><Icon name={section.icon} size={18} /></span>
+            <span className="min-w-0 flex-1"><span className="block text-sm font-bold">{section.label}</span><span className="block text-xs text-[var(--sq-text-muted)] md:hidden">{section.description}</span></span><Icon name="chevron" size={16} className="shrink-0 md:hidden" />
           </button>)}
-          {mobileMenuOpen && <button type="button" onClick={() => onSignOut?.()} className="mt-4 min-h-12 rounded-lg px-3 text-left font-bold text-slate-600 hover:bg-[#EAF3F2] md:hidden">Sign out</button>}
-        </nav>}
-        {(!mobileMenuOpen || desktop) && <div className="min-w-0">
+          <button type="button" onClick={() => onSignOut?.()} className="min-h-12 px-2.5 text-left text-sm font-bold text-[var(--sq-text-muted)] md:hidden">Sign out</button>
+        </nav>
+        <div ref={detailPanel} tabIndex={-1} aria-label={activeSection.label} className={"min-w-0 md:!block " + (tab === "payment" ? "" : "rounded-xl border border-[var(--sq-border)] bg-[var(--sq-surface)] p-4 md:p-6 ") + (mobileMenuOpen ? "hidden" : "")}>
           {tab === "appearance" && <section>
             <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-bold">Appearance</h2><p className="mt-1 text-sm text-slate-600">Changes preview immediately and stay on this device.</p></div><button type="button" onClick={resetAppearance} className="rounded-lg border border-[#BED8D4] px-3 py-2 text-sm font-semibold hover:bg-[#EAF3F2]">Reset to defaults</button></div>
             <fieldset className="mt-6"><legend className="text-sm font-bold">Theme</legend><div className="mt-3 grid grid-cols-3 gap-2">{(["light", "dark", "system"] as ThemeMode[]).map(option => <button key={option} type="button" aria-pressed={themeMode === option} onClick={() => setThemeMode(option)} className={["min-h-11 rounded-lg border px-3 text-sm font-semibold", themeMode === option ? "border-[#08679e] bg-[#08679e] text-white" : "border-[#BED8D4] hover:bg-[#EAF3F2]"].join(" ")}>{option === "system" ? "System default" : option + " mode"}</button>)}</div></fieldset>
@@ -186,9 +202,8 @@ export default function SettingsPage({ initialTab, onSignOut }: Props) {
           {tab === "payment" && <WalletPage />}
 
           <div className="mt-8 hidden border-t border-[#BED8D4] pt-5 md:block"><button type="button" onClick={() => onSignOut?.()} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-600 hover:bg-[#EAF3F2]">Sign out</button></div>
-        </div>}
+        </div>
       </div>
-      <div aria-hidden="true" className="mt-8 min-h-[58px]" />
     </section>
   </main>;
 }

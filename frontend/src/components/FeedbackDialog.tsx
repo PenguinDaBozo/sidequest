@@ -36,7 +36,7 @@ export default function FeedbackDialog({ onClose }: { onClose: () => void }) {
         <button type="button" onClick={onClose} aria-label="Close feedback" className="rounded-md p-2 hover:bg-[#BED8D4]/40"><Icon name="x" size={20} /></button>
       </div>
       {sent ? <div role="status" className="py-5">
-        <p className="font-bold">Thanks for helping improve SideQuest.</p>
+        <p className="font-bold">Thanks for helping improve Busy Beaver.</p>
         <button type="button" onClick={onClose} className="mt-5 rounded-lg bg-[#08679e] px-5 py-3 text-sm font-bold text-white hover:bg-[#075785]">Done</button>
       </div> : <form onSubmit={submit} className="grid gap-4">
         <label className="grid gap-1 text-sm font-semibold">Feedback type

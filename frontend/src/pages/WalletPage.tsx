@@ -37,7 +37,7 @@ export default function WalletPage() {
 
   return <div className="mx-auto max-w-4xl">
       <div className="rounded-2xl bg-[#102A3A] p-7 text-white shadow-sm sm:p-9">
-        <div><p className="text-lg font-semibold text-white/75 sm:text-xl">Total reward earned</p><p className="mt-1 text-5xl font-extrabold sm:text-6xl">${(totalConfirmedEarningsCents / 100).toFixed(2)}</p></div>
+        <div><p className="text-lg font-semibold text-white/75 sm:text-xl">Reported rewards received</p><p className="mt-1 text-3xl font-extrabold sm:text-4xl">${(totalConfirmedEarningsCents / 100).toFixed(2)}</p><p className="mt-2 text-sm text-white/80">Based on the rewards you confirmed receiving outside Busy Beaver.</p></div>
       </div>
       <div className="mt-6 rounded-xl border border-[#BED8D4] bg-white p-5">
         <label className="block text-sm font-semibold">Preferred external payment method
@@ -49,11 +49,11 @@ export default function WalletPage() {
           <input value={instructions} onChange={event => setInstructions(event.target.value)} maxLength={160} placeholder="Optional handle or cash meetup details" className="mt-2 w-full rounded-lg border border-[#BED8D4] bg-white p-3 font-normal" />
           <span className="mt-1 block text-xs font-normal text-slate-500">Only the requester on an accepted quest can see this. Don’t include passwords or account credentials.</span>
         </label>
-        <button disabled={busy} onClick={() => void savePreference()} className="mt-4 rounded-lg bg-[#08679e] px-5 py-3 text-sm font-bold text-white disabled:opacity-60">{busy ? "Saving…" : "Save preference"}</button>
+        <button disabled={busy} onClick={() => void savePreference()} className="sq-button mt-4">{busy ? "Saving…" : "Save preference"}</button>
         {notice && <p role="status" className="mt-3 text-sm text-slate-600">{notice}</p>}
         {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       </div>
-      <p className="mt-5 max-w-3xl text-sm leading-6 text-slate-600">SideQuest facilitates quest agreements and records each participant’s confirmation. Payment happens directly between students through the selected method or cash. SideQuest does not process, hold, guarantee, verify, insure, recover, or reverse external payments.</p>
+      <p className="mt-5 max-w-3xl text-sm leading-6 text-slate-600">Busy Beaver facilitates quest agreements and records each participant’s confirmation. Payment happens directly between students through the selected method or cash. Busy Beaver does not process, hold, guarantee, verify, insure, recover, or reverse external payments.</p>
       <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-500">After a requester marks payment sent, the completer must confirm receipt before the quest is recorded as completed. These confirmations are self-reported.</p>
   </div>;
 }

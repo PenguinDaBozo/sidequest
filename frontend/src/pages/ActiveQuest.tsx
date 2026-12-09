@@ -130,10 +130,10 @@ function initialQuestMapHeight() {
 }
 
 
-type Props = { selectedRequest: Request; stage: 1 | 2 | 3; setStage: (stage: 1 | 2 | 3) => void; currentKerb: string; activeAcceptedQuestCount: number; onBack: () => void; onComplete: () => void; onQuestUpdate?: (quest: Partial<Request>) => void; onCancelled: (status?: string, cancellation?: Request["lastCancellation"]) => void; onAccept?: () => void; onEdit?: () => void; onDelete?: () => void; onViewUser?: (kerb: string) => void; onMessage?: () => void };
+type Props = { selectedRequest: Request; stage: 1 | 2 | 3; setStage: (stage: 1 | 2 | 3) => void; currentKerb: string; activeAcceptedQuestCount: number; onBack: () => void; onComplete: () => void; onQuestUpdate?: (quest: Partial<Request>) => void; onCancelled: (status?: string, cancellation?: Request["lastCancellation"]) => void; onAccept?: () => Promise<void>; onViewActivity?: () => void; onEdit?: () => void; onDelete?: () => void; onViewUser?: (kerb: string) => void; onMessage?: () => void };
 
 
-export default function ActiveQuest({selectedRequest, stage, setStage, currentKerb, activeAcceptedQuestCount, onBack, onComplete, onQuestUpdate, onCancelled, onAccept, onEdit, onDelete, onViewUser, onMessage}: Props) {
+export default function ActiveQuest({selectedRequest, stage, setStage, currentKerb, activeAcceptedQuestCount, onBack, onComplete, onQuestUpdate, onCancelled, onAccept, onViewActivity, onEdit, onDelete, onViewUser, onMessage}: Props) {
 
 
   const [mode, setMode] = useState<TransportMode>("foot");
@@ -167,6 +167,10 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
   const [directionsCollapsed, setDirectionsCollapsed] = useState(true);
   const [mapHeight, setMapHeight] = useState(() => initialQuestMapHeight());
+  const [showMap, setShowMap] = useState(false);
+  const acceptDialog = useRef<HTMLDialogElement>(null);
+  const [accepting, setAccepting] = useState(false);
+  const [acceptError, setAcceptError] = useState("");
   const [sheetState, setSheetState] = useState<"collapsed" | "default" | "expanded">("default");
   const sheetDragStart = useRef<number | null>(null);
   const sheetDragMoved = useRef(false);
@@ -203,6 +207,8 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   const questStatus = selectedRequest.status ?? "open";
   const isDelivery = selectedRequest.category === "Delivery";
   const showDeliveryView = isDelivery && Boolean(selectedRequest.deliveryStage);
+  const navigatingDelivery = showDeliveryView && questStatus === "in_progress";
+  const showRouteMap = navigatingDelivery || showMap;
   const lifecyclePhase = questStatus === "completed" || questStatus === "payment_sent" || questStatus === "awaiting_payment" ? 3 : questStatus === "pending_review" ? 2 : questStatus === "in_progress" ? 1 : 0;
   const deliveryStep = selectedRequest.deliveryStage ? deliveryStages.indexOf(selectedRequest.deliveryStage) : -1;
   const canCancelDelivery = isDelivery && questStatus === "in_progress" && deliveryStep >= 0 && deliveryStep < 3;
@@ -382,7 +388,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
           setLocationSharingEnabled(false);
           setLastLocationSyncAt(null);
           setLocationSyncError("");
-        }).catch(() => setLocationSyncError("GPS permission was revoked, but SideQuest could not confirm that location sharing stopped. Use Stop sharing and retry."));
+        }).catch(() => setLocationSyncError("GPS permission was revoked, but Busy Beaver could not confirm that location sharing stopped. Use Stop sharing and retry."));
       }
       setLocationError(error.code === error.PERMISSION_DENIED
         ? "Location access is blocked. Allow it in browser settings to use your location."
@@ -515,7 +521,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     if (questStatus !== "completed" || (!isRequester && !isHelper)) return;
     let live = true;
     apiFetch(`/api/quests/${selectedRequest.id}/review-status`).then(response => response.ok ? response.json() : null)
-      .then(result => { if (live) { const submitted = Boolean(result?.reviewed); setReviewed(submitted); setReviewEligible(Boolean(result?.eligible)); if (!submitted && result?.eligible) setReviewOpen(true); } }).catch(() => {});
+      .then(result => { if (live) { const submitted = Boolean(result?.reviewed); setReviewed(submitted); setReviewEligible(Boolean(result?.eligible)); } }).catch(() => {});
     return () => { live = false; };
   }, [selectedRequest.id, questStatus, isRequester, isHelper]);
 
@@ -1110,6 +1116,65 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
     finally { setWorkflowBusy(false); }
   }
   const questImages = [...new Set([selectedRequest.imageUrl, ...(selectedRequest.imageUrls ?? [])].filter((image): image is string => Boolean(image)))];
+  async function confirmAcceptance(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (accepting || !onAccept) return;
+    setAcceptError("");
+    setAccepting(true);
+    try {
+      await onAccept();
+      acceptDialog.current?.close();
+    } catch (reason) {
+      setAcceptError(reason instanceof Error ? reason.message : "We couldn’t accept this quest. Try again.");
+    } finally {
+      setAccepting(false);
+    }
+  }
+
+  const paymentMethod = selectedRequest.agreementSnapshot?.paymentMethod ?? selectedRequest.paymentMethod;
+  const otherName = otherUser?.name ?? (isHelper ? selectedRequest.poster : null);
+  const due = selectedRequest.end
+    ? new Date(selectedRequest.end).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+    : null;
+  const reward = "$" + selectedRequest.reward;
+  const requestPath = "/api/requests/" + selectedRequest.id;
+  const settlement = (isRequester || isHelper) && ["pending_review", "awaiting_payment", "payment_sent", "completed"].includes(questStatus) ? (
+    <section className="quest-next-step" aria-label="Next step">
+      {questStatus === "pending_review" && <>
+        <h2>{isRequester ? "Review the completed work" : "Waiting for the requester’s review"}</h2>
+        {selectedRequest.completionSubmission?.description && <p>{selectedRequest.completionSubmission.description}</p>}
+        {selectedRequest.completionSubmission?.evidence && <p className="quest-next-note">{selectedRequest.completionSubmission.evidence}</p>}
+        {isRequester && <button type="button" disabled={workflowBusy || selectedRequest.deliveryCorrection?.state === "pending"} onClick={() => void workflowAction(requestPath + "/approve-completion")} className="sq-button">{workflowBusy ? "Saving…" : "Approve completion"}</button>}
+        {selectedRequest.deliveryCorrection?.state === "pending" && <p className="quest-next-note">Resolve the delivery correction before approving completion.</p>}
+      </>}
+      {questStatus === "awaiting_payment" && <>
+        <h2>{isRequester ? "Send the " + reward + " reward" : "Waiting for your " + reward + " reward"}</h2>
+        <p>{isRequester ? "Send the reward directly to the helper" : "The requester sends the reward directly"}{paymentMethod ? " via " + paymentMethod + "." : "."} Busy Beaver records your confirmations.</p>
+        {selectedRequest.agreementSnapshot?.paymentInstructions && <p className="quest-next-note">{selectedRequest.agreementSnapshot.paymentInstructions}</p>}
+        {selectedRequest.completionReceipt?.imageUrl && <figure><img src={selectedRequest.completionReceipt.imageUrl} alt="Receipt submitted by the requester" className="max-h-64 rounded-lg object-contain" /><figcaption className="mt-1 text-xs">Receipt provided by the requester</figcaption></figure>}
+        {selectedRequest.completionReceipt?.evidence && <p className="quest-next-note">{selectedRequest.completionReceipt.evidence}</p>}
+        <div className="quest-next-actions">
+          {isRequester && <button type="button" disabled={workflowBusy} onClick={() => void workflowAction(requestPath + "/payment-sent")} className="sq-button">{workflowBusy ? "Saving…" : "I sent the reward"}</button>}
+          {onMessage && <button type="button" onClick={onMessage} className="sq-button sq-button--secondary">Message {isRequester ? "helper" : "requester"}</button>}
+        </div>
+      </>}
+      {questStatus === "payment_sent" && <>
+        <h2>{isRequester ? "Waiting for the helper to confirm receipt" : (otherName ?? "The requester") + " says they sent " + reward}</h2>
+        <p>{isRequester ? "The quest closes when the helper confirms they received the reward." : "Check " + (paymentMethod && paymentMethod !== "Cash" && paymentMethod !== "Other" ? paymentMethod : "your agreed payment method") + " before confirming receipt."}</p>
+        <div className="quest-next-actions">
+          {isHelper && <button type="button" disabled={workflowBusy} onClick={() => void workflowAction(requestPath + "/confirm-payment")} className="sq-button">{workflowBusy ? "Saving…" : "Confirm receipt"}</button>}
+          {onMessage && <button type="button" onClick={onMessage} className="sq-button sq-button--secondary">Message {isRequester ? "helper" : "requester"}</button>}
+        </div>
+      </>}
+      {questStatus === "completed" && <>
+        <h2>Quest complete</h2><p>The helper confirmed receiving the {reward} reward outside Busy Beaver.</p>
+        {reviewEligible && !reviewed && <button type="button" onClick={() => { setWorkflowError(""); setReviewOpen(true); }} className="sq-button sq-button--secondary">Leave a review</button>}
+        {reviewMessage && <p role="status">{reviewMessage}</p>}
+      </>}
+      {workflowError && <p role="alert" className="text-sm text-red-700">{workflowError}</p>}
+    </section>
+  ) : null;
+
   const questDetails = <details className={showDeliveryView ? "active-quest-disclosure group border-t border-neutral-200" : "active-quest-disclosure mt-5 rounded-xl border border-[#BED8D4] bg-white p-3"}>
               <summary className={showDeliveryView ? "flex cursor-pointer list-none items-center justify-between gap-4 py-3 text-sm font-semibold" : "cursor-pointer text-sm font-bold"}>
         <span>{showDeliveryView ? selectedRequest.title : "Quest details"}
@@ -1141,7 +1206,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
         <Avatar initials={(otherUser?.name ?? otherKerb).slice(0, 1).toUpperCase()} />
         <div className="min-w-0">
           {onViewUser ? <button type="button" onClick={() => onViewUser(otherKerb)} className="block max-w-full truncate text-left font-semibold hover:underline">{otherUser?.name ?? otherKerb}</button> : <p className="truncate font-semibold">{otherUser?.name ?? otherKerb}</p>}
-          <p className="text-xs text-neutral-600">{isRequester ? (isDelivery ? "Deliverer" : "Completer") : "Quest requester"}{otherUser?.rating != null && otherUser.reviewCount > 0 ? ` · ★ ${otherUser.rating.toFixed(1)} · ${otherUser.reviewCount} ${otherUser.reviewCount === 1 ? "review" : "reviews"}` : " · No reviews yet"}{isRequester && otherUser ? ` · ${otherUser.completedQuests} completed quests` : ""}</p>
+          <p className="text-xs text-neutral-600">{isRequester ? (isDelivery ? "Delivery helper" : "Helper") : "Quest requester"}{otherUser?.rating != null && otherUser.reviewCount > 0 ? ` · ★ ${otherUser.rating.toFixed(1)} · ${otherUser.reviewCount} ${otherUser.reviewCount === 1 ? "review" : "reviews"}` : " · No reviews yet"}{isRequester && otherUser ? ` · ${otherUser.completedQuests} completed quests` : ""}</p>
         </div>
       </div>
       {(isRequester || isHelper) && onMessage && <button type="button" aria-label="Message participant" onClick={onMessage} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-neutral-200 hover:bg-neutral-100"><Icon name="chat" size={17} /></button>}
@@ -1150,10 +1215,11 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
   return (
 
 
-        <main className="active-quest-shell isolate min-h-dvh bg-white lg:grid lg:h-[calc(100dvh-64px)] lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-x-3 lg:p-3">
+        <main className={"active-quest-shell isolate " + (showRouteMap ? "quest-navigation lg:grid lg:h-[calc(100dvh-64px)] lg:min-h-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-x-3 lg:p-3" : "quest-focus")}>
           <header className="active-quest-header relative z-[600] flex min-h-12 items-center justify-between gap-2 border-b border-neutral-200 px-4 text-neutral-950 lg:col-start-1 lg:row-start-1 lg:border lg:border-b-0 lg:rounded-t-xl lg:bg-white lg:px-4">
-            <button type="button" onClick={onBack} className="flex min-h-10 items-center gap-2 text-sm font-semibold hover:underline"><Icon name="arrow" size={16} /> {showDeliveryView && isRequester ? "Track your quest" : "Quest details"}</button>
+            <button type="button" onClick={onBack} className="flex min-h-10 items-center gap-2 text-sm font-semibold hover:underline"><Icon name="arrow" size={16} /> Back<span className="sr-only"> from quest details</span></button>
             <div className="flex items-center gap-1">
+              {!navigatingDelivery && <button type="button" aria-controls="quest-route-map" aria-expanded={showMap} onClick={() => { setShowMap(!showMap); if (!showMap) setSheetState("default"); }} className="quest-map-toggle"><Icon name="map" size={19} />{showMap ? "Hide map" : "Show map"}</button>}
               {(isHelper || (isRequester && !showDeliveryView)) && otherKerb && onMessage && <button type="button" aria-label="Open quest chat" onClick={onMessage} className="grid h-10 w-10 place-items-center rounded-md hover:bg-neutral-100 lg:hidden"><Icon name="chat" size={17} /></button>}
               {canReportDelivery && (isRequester || isHelper) && <div ref={deliveryMenuRef} className="relative w-fit">
                   <button type="button" aria-label="Delivery options" aria-expanded={deliveryMenuOpen} onClick={() => setDeliveryMenuOpen(open => !open)} className="grid h-10 w-10 place-items-center rounded-md text-xl font-semibold hover:bg-neutral-100">⋯</button>
@@ -1166,7 +1232,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
           </header>
 
 
-          <section style={{ "--quest-map-height": `${mapHeight}px` } as CSSProperties} className="quest-route-map relative h-[var(--quest-map-height)] min-h-[200px] border-b border-neutral-200 bg-[#e8eae0] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-hidden lg:rounded-xl lg:border">
+          <section id="quest-route-map" hidden={!showRouteMap} style={{ "--quest-map-height": `${mapHeight}px` } as CSSProperties} className="quest-route-map relative h-[var(--quest-map-height)] min-h-[200px] border-b border-neutral-200 bg-[#e8eae0] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-full lg:min-h-0 lg:overflow-hidden lg:rounded-xl lg:border">
 
 
             <div
@@ -1336,7 +1402,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
 
 
-          <div className="quest-details-sheet mx-auto min-w-0 max-w-4xl px-4 pb-3 pt-4 lg:col-start-1 lg:row-start-1 lg:mx-0 lg:mt-12 lg:min-h-0 lg:max-w-none lg:overflow-y-auto lg:overscroll-contain lg:border lg:border-t-0 lg:border-neutral-200 lg:rounded-b-xl lg:bg-white lg:px-4" aria-label="Request details" data-sheet-state={sheetState}>
+          <div className="quest-details-sheet mx-auto min-w-0 max-w-4xl px-4 pb-3 pt-4 lg:col-start-1 lg:row-start-1 lg:mx-0 lg:mt-12 lg:min-h-0 lg:max-w-none lg:overflow-y-auto lg:overscroll-contain lg:border lg:border-t-0 lg:border-neutral-200 lg:rounded-b-xl lg:bg-white lg:px-4" aria-label="Quest details" data-sheet-state={sheetState}>
 
             <button type="button" className="quest-sheet-handle lg:hidden" aria-label={sheetState === "expanded" ? "Collapse quest details" : sheetState === "default" ? "Expand quest details" : "Open quest details"} aria-expanded={sheetState === "expanded"} onPointerDown={event => { sheetDragMoved.current = false; sheetDragStart.current = event.clientY; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={event => { if (sheetDragStart.current == null) return; const delta = event.clientY - sheetDragStart.current; sheetDragStart.current = null; if (Math.abs(delta) > 28) { sheetDragMoved.current = true; setSheetState(delta < 0 ? "expanded" : "collapsed"); } }} onClick={event => { if (sheetDragMoved.current) { event.preventDefault(); sheetDragMoved.current = false; return; } setSheetState(state => state === "collapsed" ? "default" : state === "default" ? "expanded" : "default"); }}><span aria-hidden="true" /></button>
 
@@ -1344,7 +1410,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
             <section className="flex min-h-full flex-col">
 
 
-              {!showDeliveryView && <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-3 text-neutral-950">
+              {!showDeliveryView && <div className="quest-summary grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-3">
 
 
                 <div className="flex min-w-0 flex-1 items-center gap-4">
@@ -1352,7 +1418,7 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
                   <div className="min-w-0">
                     <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{selectedRequest.category}</p>
-                    <h1 className="[overflow-wrap:anywhere] text-xl font-extrabold">{selectedRequest.title}</h1>
+                    <h1 className="quest-title [overflow-wrap:anywhere]">{selectedRequest.title}</h1>
                     <p className="mt-1 text-sm text-slate-500">
                       Posted by{" "}
                       {selectedRequest.requester && onViewUser ? (
@@ -1370,22 +1436,24 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
 
                 <div className="grid justify-items-end gap-1.5 text-right">
-                  <p className="whitespace-nowrap text-xl font-semibold">${selectedRequest.reward}</p>
-                  <p className="rounded-full bg-[#DCEEFF] px-2.5 py-1 text-xs font-semibold capitalize text-[#08679e]">
+                  <p className="quest-reward whitespace-nowrap">${selectedRequest.reward}</p>
+                  {!settlement && <p className="quest-state-label capitalize">
                     {selectedRequest.expired && questStatus === "open" ? "expired" : questStatus.replaceAll("_", " ")}
-                  </p>
+                  </p>}
                 </div>
+                {settlement && <div className="col-span-2">{settlement}</div>}
                 <div className="quest-standard-details col-span-2 grid gap-2 text-sm">
                   {selectedRequest.description?.trim() && selectedRequest.description.trim() !== selectedRequest.title?.trim() && (
                     <p className="whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed">{selectedRequest.description}</p>
                   )}
-                  {selectedRequest.end && <p className="text-slate-600"><span className="font-semibold">Deadline:</span> <time dateTime={selectedRequest.end}>{new Date(selectedRequest.end).toLocaleString()}</time></p>}
-                  {selectedRequest.imageUrl && <img src={selectedRequest.imageUrl} alt="Quest reference photo" className="max-h-48 max-w-full rounded-lg object-contain" />}
+                  {selectedRequest.end && <p className="text-slate-600"><span className="font-semibold">Deadline:</span> <time dateTime={selectedRequest.end}>{due}</time></p>}
                 </div>
                 {(!isDelivery || !selectedRequest.deliveryStage) && <div className="quest-location-summary col-span-2 grid gap-2 rounded-xl border border-[#BED8D4] bg-[var(--sq-surface-soft)] p-3 text-sm">
                   <p className="min-w-0 break-words"><span className="font-bold text-slate-600">{isDelivery || (selectedRequest.dropoff && selectedRequest.dropoff !== selectedRequest.pickup) ? "Pickup:" : "Location:"}</span> {selectedRequest.pickup || selectedRequest.location || "Location shown on the map"}</p>
                   {(isDelivery || (selectedRequest.dropoff && selectedRequest.dropoff !== (selectedRequest.pickup || selectedRequest.location))) && <p className="min-w-0 break-words"><span className="font-bold text-slate-600">Drop-off:</span> {selectedRequest.dropoff || deliveryPreviewText(selectedRequest.deliveryPreview)}</p>}
                 </div>}
+
+                {selectedRequest.imageUrl && <img src={selectedRequest.imageUrl} alt="Quest reference photo" className="col-span-2 max-h-48 max-w-full rounded-lg object-contain" />}
 
                 {!["open", "cancelled", "disputed", "expired"].includes(questStatus) && <section className="active-quest-lifecycle col-span-2 border-t border-neutral-200 pt-4" aria-label="Quest progress">
                   <h2 className="mb-3 text-sm font-semibold">Quest progress</h2>
@@ -1399,26 +1467,24 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
                 {stageError && !actionBusy && <p role="alert" className="mr-2 text-sm text-red-700">{stageError}</p>}
                 {isRequester && (questStatus === "open" || (isExpiredQuest && graceRemainingMs > 0)) && <div ref={manageMenuRef} className="relative"><button type="button" aria-label="Quest management" aria-expanded={manageMenuOpen} onClick={() => setManageMenuOpen(open => !open)} className="grid h-10 w-10 place-items-center rounded-md border border-[#BED8D4] text-xl font-bold hover:bg-[#E5F1F3]">⋯</button>{manageMenuOpen && <div className="absolute right-0 top-11 z-20 min-w-40 rounded-lg border border-[#BED8D4] bg-white p-1 shadow-lg">{isExpiredQuest ? <><button type="button" onClick={() => { setManageMenuOpen(false); setWorkflowError(""); setExtendDeadlineOpen(true); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Extend deadline</button><button type="button" onClick={() => { setManageMenuOpen(false); onEdit?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Repost quest</button></> : <button type="button" onClick={() => { setManageMenuOpen(false); onEdit?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Edit quest</button>}<button type="button" onClick={() => { setManageMenuOpen(false); onDelete?.(); }} className="block w-full rounded px-3 py-2 text-left text-sm font-semibold text-red-700 hover:bg-red-50">Delete quest</button></div>}</div>}
-                {!isRequester && !isHelper && questStatus === "open" && !selectedRequest.expired && <div className="col-span-2 grid gap-2"><button type="button" disabled={activeAcceptedQuestCount >= 3} onClick={() => onAccept?.()} className="inline-flex min-h-12 w-full items-center justify-center rounded-md bg-[#2081C3] px-5 py-3 text-sm font-bold text-white hover:bg-[#176FA9] disabled:cursor-not-allowed disabled:bg-slate-400">{activeAcceptedQuestCount >= 3 ? "Quest limit reached (3/3)" : "Accept quest"}</button>{activeAcceptedQuestCount >= 3 && <p role="status" className="text-sm text-slate-600">You can have up to 3 active accepted quests. Finish or resolve one before accepting another.</p>}</div>}
-                {!isDelivery && (isRequester || isHelper) && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <div className="active-quest-primary-actions col-span-2 flex flex-col gap-2">
-                  {isHelper && questStatus === "in_progress" && stage < 3 && <button type="button" disabled={actionBusy !== null || workflowBusy} onClick={() => { void advanceQuest(); }} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-[#2081C3] px-5 py-3 text-sm font-bold text-white hover:bg-[#176FA9] disabled:opacity-70">
-                    {actionBusy === "progress" ? <span role="status" aria-label="Saving progress" className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> : stage === 1 ? "Start quest" : "Mark pickup complete"}
-                  </button>}
-                  {isRequester && questStatus === "in_progress" && <button type="button" onClick={() => { setWorkflowError(""); setCompletionOpen(true); }} className="inline-flex min-h-12 w-full items-center justify-center rounded-md bg-[#2081C3] px-5 py-3 text-sm font-bold text-white hover:bg-[#176FA9]">Mark as complete</button>}
-                  {(isRequester || isHelper) && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <button type="button" disabled={actionBusy !== null} onClick={() => setCancelDialogOpen(true)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-md border border-[#BED8D4] px-4 py-3 text-sm font-bold text-slate-600 hover:bg-[#E5F1F3] disabled:opacity-70">
-                    {actionBusy === "cancel" ? <span role="status" aria-label="Cancelling" className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : "Cancel quest"}
-                  </button>}
+                {!isRequester && !isHelper && questStatus === "open" && !selectedRequest.expired && <div className="quest-invitation col-span-2">
+                  {activeAcceptedQuestCount >= 3 ? <>
+                    <p>You have three active quests. Finish one before accepting another.</p>
+                    <button type="button" className="sq-button sq-button--secondary" onClick={onViewActivity}>View activity</button>
+                  </> : <button type="button" className="sq-button" onClick={() => { setAcceptError(""); acceptDialog.current?.showModal(); }}>Review and accept</button>}
                 </div>}
-
-
-
-
+                {!isDelivery && questStatus === "in_progress" && <div className="col-span-2">
+                  {isHelper && stage < 3 && <button type="button" disabled={actionBusy !== null || workflowBusy} onClick={() => { void advanceQuest(); }} className="sq-button">
+                    {actionBusy === "progress" ? "Saving…" : stage === 1 ? "Start working" : "Mark work finished"}
+                  </button>}
+                  {isRequester && <button type="button" onClick={() => { setWorkflowError(""); setCompletionOpen(true); }} className="sq-button">Mark as complete</button>}
+                </div>}
               </div>}
 
               {showDeliveryView && <DeliveryProgress key={String(selectedRequest.id)} quest={selectedRequest}
                 requester={isRequester} helper={isHelper} currentKerb={currentKerb} now={countdownNow} onRefresh={onComplete}
                 onQuestUpdate={onQuestUpdate}
-                contact={participantContact} details={questDetails}
+                nextStep={settlement} contact={participantContact} details={questDetails}
                 route={routeDetails ? { distance: formatDistance(routeDetails.miles, distanceUnit), duration: formatRouteDuration(routeDetails.minutes), mode: mode === "foot" ? "Walking" : mode === "cycling" ? "Cycling" : "Driving" } : undefined}
                 getLocation={() => {
                   const fix = latestPickupFix.current;
@@ -1438,9 +1504,6 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
               {(isRequester || isHelper) && <section className={showDeliveryView && questStatus === "in_progress" && !workflowError ? "contents" : "mt-5 grid gap-4 border-t border-[#BED8D4] pt-5"}>
                 {cancelDialogOpen && <div className="fixed inset-0 z-[1000] grid place-items-center bg-[#102A3A]/50 p-4" onMouseDown={event => { if (event.target === event.currentTarget && actionBusy !== "cancel") setCancelDialogOpen(false); }}><section role="dialog" aria-modal="true" aria-labelledby="cancel-quest-title" className="w-full max-w-lg rounded-2xl border border-[#BED8D4] bg-[#F7F9F9] p-6 shadow-xl"><div className="mb-4 flex items-center justify-between"><h2 id="cancel-quest-title" className="text-xl font-extrabold">Cancel quest</h2><button type="button" disabled={actionBusy === "cancel"} onClick={() => setCancelDialogOpen(false)} aria-label="Close cancellation form" className="rounded-md p-2 hover:bg-[#BED8D4]/40 disabled:opacity-50"><Icon name="x" size={20} /></button></div><p className="text-sm text-slate-600">{isHelper ? "Your assignment will be cancelled. If the quest is eligible and its deadline is still open, it will return to the marketplace." : "This will cancel the quest for its current acceptor."}</p><form className="mt-4 grid gap-3" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); void cancelQuest(String(values.get("reason") ?? "").trim()); }}><label className="grid gap-1 text-sm font-semibold">Reason for cancellation<textarea name="reason" required minLength={3} maxLength={500} className="min-h-24 resize-none rounded-md border border-[#BED8D4] bg-white p-3 font-normal" placeholder="Briefly explain why you’re cancelling." /></label>{stageError && <p role="alert" className="text-sm text-red-700">{stageError}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={actionBusy === "cancel"} onClick={() => setCancelDialogOpen(false)} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold">Keep quest</button><button type="submit" disabled={actionBusy === "cancel"} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{actionBusy === "cancel" ? "Cancelling…" : "Confirm cancellation"}</button></div></form></section></div>}
-                {questStatus === "pending_review" && <p className="rounded-lg bg-[#EAF3F2] p-3 text-sm">{isRequester ? "Review the submitted completion." : "Waiting for the requester to review your submission."}</p>}
-                {questStatus === "awaiting_payment" && <p className="rounded-lg bg-[#EAF3F2] p-3 text-sm">{isRequester ? `Send the agreed $${selectedRequest.reward} reward.` : `Waiting for your $${selectedRequest.reward} reward.`}</p>}
-                {questStatus === "payment_sent" && <p className="rounded-lg bg-[#EAF3F2] p-3 text-sm">{isRequester ? "Waiting for the completer to confirm receipt." : "Confirm that you received your reward."}</p>}
                 {completionOpen && questStatus === "in_progress" && isRequester && createPortal(<div className="fixed inset-0 z-[9999] grid place-items-center bg-[#102A3A]/55 p-4" onMouseDown={event => { if (event.target === event.currentTarget && !workflowBusy && !completionImageUploading) { setCompletionOpen(false); setWorkflowError(""); } }}>
                   <section role="dialog" aria-modal="true" aria-labelledby="completion-dialog-title" className="relative max-h-[min(90vh,720px)] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#BED8D4] bg-[#F7F9F9] p-6 shadow-2xl">
                     <button type="button" onClick={() => { setCompletionOpen(false); setWorkflowError(""); }} disabled={workflowBusy} aria-label="Close completion form" className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-full text-xl text-slate-600 hover:bg-[#E5F1F3] disabled:opacity-50">×</button>
@@ -1471,29 +1534,10 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
                     <form onSubmit={extendExpiredQuest} className="mt-4 grid gap-3"><label className="grid gap-1 text-sm font-semibold">New deadline<input name="end" type="datetime-local" required min={new Date(countdownNow + 60_000 - new Date(countdownNow).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)} className="rounded-md border border-[#BED8D4] bg-white p-3 font-normal" /></label>{workflowError && <p role="alert" className="text-sm text-red-700">{workflowError}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={workflowBusy} onClick={() => setExtendDeadlineOpen(false)} className="rounded-lg border border-[#BED8D4] px-4 py-2 text-sm font-bold">Cancel</button><button type="submit" disabled={workflowBusy} className="rounded-lg bg-[#2081C3] px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{workflowBusy ? "Saving…" : "Extend deadline"}</button></div></form>
                   </section>
                 </div>, document.body)}
-                {questStatus === "pending_review" && <div className="grid gap-2 rounded-lg border border-[#BED8D4] bg-white p-4 text-sm">
-                  <h3 className="font-bold">Completion submitted</h3><p>{selectedRequest.completionSubmission?.description}</p>{selectedRequest.completionSubmission?.evidence && <p className="text-slate-600">Evidence notes: {selectedRequest.completionSubmission.evidence}</p>}
-                  {isRequester && <button type="button" disabled={workflowBusy || selectedRequest.deliveryCorrection?.state === "pending"} onClick={() => void workflowAction(`/api/requests/${selectedRequest.id}/approve-completion`)} className="w-fit rounded-md bg-[#2081C3] px-4 py-2 font-bold text-white disabled:opacity-60">{workflowBusy ? "Saving…" : "Approve completion"}</button>}
-                  {isHelper && <p className="text-slate-600">Waiting for the requester to review the work.</p>}
-                </div>}
-                {questStatus === "awaiting_payment" && <div className="grid gap-2 rounded-lg border border-[#BED8D4] bg-white p-4 text-sm">
-                  <h3 className="font-bold">Arrange the reward directly</h3><p>SideQuest does not collect, hold, or verify payment. Contact the other participant if needed.</p>
-                  {selectedRequest.completionReceipt?.imageUrl && <figure><img src={selectedRequest.completionReceipt.imageUrl} alt="Receipt submitted by the requester" className="max-h-64 rounded-lg object-contain" /><figcaption className="mt-1 text-xs text-slate-500">Receipt image provided by the requester</figcaption></figure>}
-                  {selectedRequest.completionReceipt?.evidence && <p className="text-slate-600">Completion notes: {selectedRequest.completionReceipt.evidence}</p>}
-                  {selectedRequest.agreementSnapshot?.paymentMethod && <p>Preferred method: <strong>{selectedRequest.agreementSnapshot.paymentMethod}</strong></p>}
-                  {selectedRequest.agreementSnapshot?.paymentInstructions && <p>Payment details: {selectedRequest.agreementSnapshot.paymentInstructions}</p>}
-                  {isRequester && <button type="button" disabled={workflowBusy} onClick={() => void workflowAction(`/api/requests/${selectedRequest.id}/payment-sent`)} className="w-fit rounded-md bg-[#2081C3] px-4 py-2 font-bold text-white disabled:opacity-60">{workflowBusy ? "Saving…" : "I sent the reward"}</button>}
-                </div>}
-                {questStatus === "payment_sent" && <div className="grid gap-2 rounded-lg border border-[#BED8D4] bg-white p-4 text-sm">
-                  <p>The requester says they sent the reward. This is self-reported and has not been verified by SideQuest.</p>
-                  {isHelper && <button type="button" disabled={workflowBusy} onClick={() => void workflowAction(`/api/requests/${selectedRequest.id}/confirm-payment`)} className="w-fit rounded-md bg-[#2081C3] px-4 py-2 font-bold text-white disabled:opacity-60">{workflowBusy ? "Saving…" : "Confirm I received it"}</button>}
-                </div>}
-                {questStatus === "completed" && <p className="rounded-lg bg-[#E5F1F3] p-3 text-sm">Both participants have self-reported that the external reward was received. SideQuest does not verify the transaction.</p>}
-                {workflowError && <p role="alert" className="text-sm text-red-700">{workflowError}</p>}
-                {reviewMessage && <p role="status" className="text-sm text-green-700">{reviewMessage}</p>}
-                {questStatus === "completed" && reviewEligible && !reviewed && <button type="button" onClick={() => { setWorkflowError(""); setReviewOpen(true); }} className="w-fit rounded-md border border-[#BED8D4] px-4 py-2 text-sm font-bold text-[#08679e]">Leave a review</button>}
+                {!settlement && workflowError && <p role="alert" className="text-sm text-red-700">{workflowError}</p>}
+                {!isDelivery && ["in_progress", "pending_review", "awaiting_payment"].includes(questStatus) && <button type="button" disabled={actionBusy !== null} onClick={() => setCancelDialogOpen(true)} className="quest-secondary-action">Cancel quest</button>}
                 {questStatus !== "disputed" && questStatus !== "cancelled" && questStatus !== "completed" && <div className="grid gap-3">
-                  {!isDelivery && <button type="button" onClick={() => setReportOpen(true)} className="w-fit rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700">Report problem</button>}
+                  {!isDelivery && <button type="button" onClick={() => setReportOpen(true)} className="quest-secondary-action">Report problem</button>}
                   {reportOpen && createPortal(<div className="fixed inset-0 z-[10001] grid place-items-center bg-[#102A3A]/55 p-4" onMouseDown={event => { if (event.target === event.currentTarget && !workflowBusy) setReportOpen(false); }}>
                     <section role="dialog" aria-modal="true" aria-labelledby="report-problem-title" className="w-full max-w-lg rounded-2xl border border-red-200 bg-[#F7F9F9] p-6 shadow-2xl">
                       <div className="mb-4 flex items-center justify-between gap-3"><h2 id="report-problem-title" className="text-xl font-extrabold">Report a problem with this quest</h2><button type="button" disabled={workflowBusy} onClick={() => setReportOpen(false)} aria-label="Close report form" className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-xl text-slate-600 hover:bg-[#E5F1F3] disabled:opacity-50">×</button></div>
@@ -1538,6 +1582,24 @@ export default function ActiveQuest({selectedRequest, stage, setStage, currentKe
 
 
           </div>
+          <dialog ref={acceptDialog} className="quest-accept-dialog" aria-labelledby="accept-quest-title" onCancel={event => { if (accepting) event.preventDefault(); }} onClick={event => { if (event.target === event.currentTarget && !accepting) acceptDialog.current?.close(); }}>
+            <form onSubmit={confirmAcceptance}>
+              <h2 id="accept-quest-title">Accept this quest?</h2>
+              <p>{selectedRequest.title}</p>
+              <dl>
+                <div><dt>Reward</dt><dd>{reward}{paymentMethod ? " via " + paymentMethod : ""}</dd></div>
+                {due && <div><dt>Due</dt><dd>{due}</dd></div>}
+                <div><dt>{isDelivery ? "Pickup" : "Location"}</dt><dd>{selectedRequest.pickup || selectedRequest.location}</dd></div>
+                {isDelivery && <div><dt>Drop-off</dt><dd>{selectedRequest.dropoff || deliveryPreviewText(selectedRequest.deliveryPreview)}</dd></div>}
+              </dl>
+              <p className="quest-next-note">You’ll be assigned the quest and can message the requester. Arrange the reward directly with them.</p>
+              {acceptError && <p role="alert" className="text-red-700">{acceptError}</p>}
+              <div className="quest-next-actions">
+                <button type="button" autoFocus disabled={accepting} className="sq-button sq-button--secondary" onClick={() => acceptDialog.current?.close()}>Keep browsing</button>
+                <button type="submit" disabled={accepting || questStatus !== "open" || Boolean(selectedRequest.expired) || activeAcceptedQuestCount >= 3} className="sq-button">{accepting ? "Accepting…" : "Accept quest"}</button>
+              </div>
+            </form>
+          </dialog>
         </main>
 
 

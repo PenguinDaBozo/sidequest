@@ -53,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const validStatus = typeof data?.isLoggedIn === "boolean";
           const authenticated = validStatus && response.ok && data.isLoggedIn;
           const acceptanceRequired = authenticated && data.termsAcceptedVersion !== CURRENT_TERMS_VERSION;
-          setAuthIssue(validStatus && response.ok ? "" : typeof data?.msg === "string" ? data.msg : "SideQuest couldn't verify your MIT sign-in. Try again.");
+          setAuthIssue(validStatus && response.ok ? "" : typeof data?.msg === "string" ? data.msg : "Busy Beaver couldn't verify your MIT sign-in. Try again.");
           setTermsAcceptanceRequired(acceptanceRequired);
           setIsLoggedIn(authenticated && !acceptanceRequired);
           setUserName(data?.name ?? "");
@@ -63,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!controller.signal.aborted && generationAtStart === authGeneration.current) {
           setIsLoggedIn(false);
           setTermsAcceptanceRequired(false);
-          setAuthIssue("SideQuest couldn't reach the sign-in service. Check your connection and try again.");
+          setAuthIssue("Busy Beaver couldn't reach the sign-in service. Check your connection and try again.");
         }
       } finally {
         if (!controller.signal.aborted && generationAtStart === authGeneration.current) setCheckingSession(false);

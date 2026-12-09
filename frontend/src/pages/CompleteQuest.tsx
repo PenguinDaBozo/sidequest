@@ -19,7 +19,7 @@ export default function CompleteQuest({selectedRequest, onBack}: Props) {
               <p className="mt-2 text-5xl font-extrabold tracking-[-1.5px] text-[#2081C3]">
                 ${selectedRequest.reward}
               </p>
-              <p className="mt-3 text-sm text-slate-500">Payment was arranged directly between participants. SideQuest does not process or verify it.</p>
+              <p className="mt-3 text-sm text-slate-500">Payment was arranged directly between participants. Busy Beaver does not process or verify it.</p>
             </div>
             <button className="mt-6 w-full rounded-md border border-[#2081C3] py-3.5 text-sm font-bold text-[#2081C3] hover:bg-[#63D2FF]/10">
               Reviews are available from the completed quest details.

@@ -291,7 +291,7 @@ function initializeApi(runtimeEnv = {}) {
 
     app.get("/api/auth-redirect", (req, res) => {
         if (!req.isAuthenticated()) return res.status(401).json({ msg: "Sign in with your verified MIT email to continue." });
-        return res.redirect(302, "/app");
+        return res.redirect(302, "/app?page=map");
     });
 
     app.post("/api/internal/background-jobs", async (req, res, next) => {

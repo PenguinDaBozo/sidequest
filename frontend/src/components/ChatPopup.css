@@ -17,5 +17,29 @@
 }
 .chat-popover-open { opacity: 1; transform: translateY(0) scale(1); visibility: visible; pointer-events: auto; }
 .chat-popover-closed { opacity: 0; transform: translateY(-12px) scale(.97); visibility: hidden; pointer-events: none; }
-@media (max-width: 480px) { .chat-popover { right: .5rem; width: calc(100vw - 1rem); } }
+@media (max-width: 767px) {
+  html:has(.chat-popover-open) { overflow: hidden; }
+  .app-shell:has(> .chat-popover-open) > :not(.mobile-bottom-nav, .chat-popover) { visibility: hidden; }
+
+  .chat-popover {
+    z-index: 1100;
+    inset: 0 0 var(--mobile-nav-height) 0;
+    width: 100%;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    transform-origin: center bottom;
+  }
+  .chat-popover > header {
+    flex: 0 0 auto;
+    padding-top: calc(.75rem + env(safe-area-inset-top));
+    background: var(--sq-surface);
+    color: var(--sq-text);
+  }
+  .chat-popover > div { min-height: 0; overscroll-behavior: contain; }
+  .chat-popover > form { flex-shrink: 0; }
+  .chat-popover form input:not([type="file"]), .chat-popover > div label input { min-height: 44px; font-size: 16px; }
+  .chat-popover form button { min-width: 44px; min-height: 44px; }
+}
 @media (prefers-reduced-motion: reduce) { .chat-popover { transition: none; } }

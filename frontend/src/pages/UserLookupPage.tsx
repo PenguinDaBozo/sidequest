@@ -12,11 +12,11 @@ type Review = { id?: string; role: string; reviewedUserRole?: string; rating: nu
 type PublicProfile = User & {
   rank: number; postedQuests: number; completedQuests: number; confirmedPayments: number;
   paymentConfirmationRate: number | null; totalConfirmedEarningsCents: number; createdAt: string | null; reviews: Review[];
-  bio?: string; pfp?: string | null; banner?: string | null;
+  bio?: string; pfp?: string | null;
   ratingAsRequester?: number | null; reviewsAsRequester?: number; ratingAsAcceptor?: number | null; reviewsAsAcceptor?: number;
   frequentTags?: { tag: string; count: number }[];
 };
-type Props = { initialQuery: string; searchVersion: number; initialProfileKerb?: string; currentKerb?: string; onNameChange?: (name: string) => void };
+type Props = { initialQuery: string; searchVersion: number; initialProfileKerb?: string; currentKerb?: string; onNameChange?: (name: string) => void; onBackToPeople?: () => void };
 
 async function centerCropSquare(file: File) {
   const image = await createImageBitmap(file);
@@ -32,7 +32,7 @@ async function centerCropSquare(file: File) {
   return new File([blob], `${stem}.webp`, { type: "image/webp" });
 }
 
-export default function UserLookupPage({ initialQuery, searchVersion, initialProfileKerb = "", currentKerb = "", onNameChange }: Props) {
+export default function UserLookupPage({ initialQuery, searchVersion, initialProfileKerb = "", currentKerb = "", onNameChange, onBackToPeople }: Props) {
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [recentUsers, setRecentUsers] = useState<User[]>([]);
   const [searchResults, setSearchResults] = useState<User[]>([]);
@@ -54,14 +54,11 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   const [editProfileError, setEditProfileError] = useState("");
   const [editProfileSaving, setEditProfileSaving] = useState(false);
   const [profilePictureMenuOpen, setProfilePictureMenuOpen] = useState(false);
-  const [bannerMenuOpen, setBannerMenuOpen] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
-  const bannerInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchAreaRef = useRef<HTMLDivElement>(null);
   const lookupQueryRef = useRef(lookupQuery);
   const profilePictureMenuRef = useDismissible<HTMLDivElement>(profilePictureMenuOpen, () => setProfilePictureMenuOpen(false), "global-popover");
-  const bannerMenuRef = useDismissible<HTMLDivElement>(bannerMenuOpen, () => setBannerMenuOpen(false), "global-popover");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,16 +88,16 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     finally { setProfileLoading(false); }
   }
 
-  async function saveOwnProfile(name: string, bio: string, profileImageId: string | null, profileBannerId?: string | null) {
+  async function saveOwnProfile(name: string, bio: string, profileImageId: string | null) {
     setEditProfileSaving(true); setEditProfileError("");
     try {
-      const response = await apiFetch("/api/profile", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, bio, profileImageId, ...(profileBannerId !== undefined ? { profileBannerId } : {}) }) });
+      const response = await apiFetch("/api/profile", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, bio, profileImageId }) });
       const responseText = await response.text();
       let result: { msg?: string } | null = null;
       try { result = JSON.parse(responseText) as { msg?: string }; } catch { /* Use the HTTP status when the server returns a non-JSON error page. */ }
       if (!response.ok) throw new Error(result?.msg ?? `Could not save your profile (HTTP ${response.status}).`);
       onNameChange?.(name);
-      setEditProfileOpen(false); setProfilePictureMenuOpen(false); setBannerMenuOpen(false);
+      setEditProfileOpen(false); setProfilePictureMenuOpen(false);
       if (profile) await openProfile(profile.kerb);
     } catch (reason) { setEditProfileError(reason instanceof Error ? reason.message : "Could not save your profile."); }
     finally { setEditProfileSaving(false); }
@@ -121,23 +118,6 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (file) await uploadProfilePhoto(file);
-  }
-
-  async function uploadProfileBanner(file: File) {
-    if (!profile) return;
-    setEditProfileSaving(true); setEditProfileError("");
-    try {
-      const uploaded = await uploadImage(file, "profile");
-      const currentProfileImageId = profile.pfp?.split("/").pop() ?? null;
-      await saveOwnProfile(profile.name, profile.bio ?? "", currentProfileImageId, uploaded.id);
-    } catch (reason) { setEditProfileError(reason instanceof Error ? reason.message : "Could not upload that banner."); }
-    finally { setEditProfileSaving(false); }
-  }
-
-  async function onProfileBannerSelected(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (file) await uploadProfileBanner(file);
   }
 
   async function submitReviewReport(event: FormEvent<HTMLFormElement>) {
@@ -272,27 +252,16 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
     </button>;
   };
   if (profileLoading && !profile) return <main role="status" className="min-h-[calc(100dvh-64px)] px-5 py-16 text-center text-slate-600">Loading profile…</main>;
-  if (profileError && !profile) return <main className="min-h-[calc(100dvh-64px)] px-5 py-12"><div className="mx-auto max-w-3xl"><button type="button" onClick={() => setProfileError("")} className="mb-5 text-sm font-semibold text-[#08679e]">← Back to recommendations</button><p role="alert" className="rounded-xl border border-red-200 bg-white p-4 text-sm text-red-700">{profileError}</p></div></main>;
+  if (profileError && !profile) return <main className="min-h-[calc(100dvh-64px)] px-5 py-12"><div className="mx-auto max-w-3xl"><button type="button" onClick={() => { setProfileError(""); if (initialProfileKerb) onBackToPeople?.(); }} className="mb-5 text-sm font-semibold text-[#08679e]">← Back to people</button><p role="alert" className="rounded-xl border border-red-200 bg-white p-4 text-sm text-red-700">{profileError}</p></div></main>;
 
   if (profile) {
     const isOwnProfile = Boolean(currentKerb) && profile.kerb.toLowerCase() === currentKerb.toLowerCase();
     const currentProfileImageId = profile.pfp?.split("/").pop() ?? null;
     return <main className="min-h-[calc(100dvh-64px)] bg-[#F7F9F9] px-5 pb-8 pt-6 sm:px-8">
     <section className="mx-auto max-w-5xl">
-      <button type="button" onClick={() => setProfile(null)} className="mb-5 flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-[#08679e]"><Icon name="arrow" size={17} /> Back to recommendations</button>
+      <button type="button" onClick={() => { setProfile(null); if (initialProfileKerb) onBackToPeople?.(); }} className="mb-7 flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-[#08679e]"><Icon name="arrow" size={17} /> Back to people</button>
       {editProfileError && !editProfileOpen && <p role="alert" className="mb-4 text-sm text-red-700">{editProfileError}</p>}
-      <div className="relative">
-      <div className="relative h-36 rounded-xl bg-[#78D5D7] bg-cover bg-center sm:h-48" style={profile.banner ? { backgroundImage: `url("${profile.banner}")` } : undefined}>
-        {!profile.banner && <><span aria-hidden="true" className="absolute left-[12%] top-8 h-16 w-16 rounded-full border-[10px] border-white/25" /><span aria-hidden="true" className="absolute right-[15%] top-6 h-20 w-20 rotate-12 rounded-3xl border-4 border-[#2081C3]/30" /></>}
-        {isOwnProfile && <div ref={bannerMenuRef} className="absolute right-3 top-3 z-20">
-          <input ref={bannerInputRef} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" className="sr-only" aria-label="Choose profile banner image" onChange={event => void onProfileBannerSelected(event)} />
-          <button type="button" disabled={editProfileSaving} aria-label="Customize profile banner" aria-expanded={bannerMenuOpen} onClick={() => setBannerMenuOpen(open => !open)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/70 bg-white/90 px-3 text-sm font-semibold text-[#102A3A] shadow-sm backdrop-blur-sm hover:bg-white disabled:opacity-60"><Icon name="edit" size={16} />Customize banner</button>
-          {bannerMenuOpen && <div className="absolute right-0 top-11 z-30 w-44 rounded-lg border border-[#BED8D4] bg-white p-1 shadow-lg">
-            <button type="button" onClick={() => { setBannerMenuOpen(false); bannerInputRef.current?.click(); }} className="block w-full rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">{profile.banner ? "Change banner" : "Upload banner"}</button>
-            {profile.banner && <button type="button" disabled={editProfileSaving} onClick={() => { const currentProfileImageId = profile.pfp?.split("/").pop() ?? null; void saveOwnProfile(profile.name, profile.bio ?? "", currentProfileImageId, null); }} className="block w-full rounded-md px-3 py-2 text-left text-sm font-semibold text-slate-600 hover:bg-[#EAF3F2] disabled:opacity-60">Remove banner</button>}
-          </div>}
-        </div>}
-      </div>
+      <div className="relative min-h-[76px]">
         <div ref={profilePictureMenuRef} className="absolute bottom-[-56px] left-0 z-20 rounded-full border-4 border-[#F7F9F9] bg-[#F7F9F9]">
           <Avatar initials={profile.name.slice(0, 1).toUpperCase()} imageUrl={profile.pfp} large />
           {isOwnProfile && <><input ref={photoInputRef} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" className="sr-only" aria-label="Choose profile photo" onChange={event => void onProfilePhotoSelected(event)} /><button type="button" aria-label={profile.pfp ? "Edit profile photo" : "Add profile photo"} title={profile.pfp ? "Edit profile photo" : "Add profile photo"} onClick={() => profile.pfp ? setProfilePictureMenuOpen(value => !value) : photoInputRef.current?.click()} className="absolute bottom-0 right-0 grid h-10 w-10 place-items-center rounded-full border-4 border-[#F7F9F9] bg-[#527F8A] text-white shadow-sm transition hover:bg-[#416C78] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2081C3]"><Icon name={profile.pfp ? "edit" : "plus"} size={18} /></button>{profilePictureMenuOpen && <div className="absolute left-1/2 top-full mt-2 w-44 -translate-x-1/2 rounded-lg border border-[#BED8D4] bg-white p-1 shadow-lg"><button type="button" onClick={() => { setProfilePictureMenuOpen(false); photoInputRef.current?.click(); }} className="w-full rounded-md px-3 py-2 text-left text-sm font-semibold hover:bg-[#EAF3F2]">Change / crop photo</button><button type="button" onClick={() => { setProfilePictureMenuOpen(false); void saveOwnProfile(profile.name, profile.bio ?? "", null); }} className="w-full rounded-md px-3 py-2 text-left text-sm font-semibold text-slate-600 hover:bg-[#EAF3F2]">Remove photo</button></div>}</>}
@@ -302,11 +271,14 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
         {isOwnProfile && <button type="button" onClick={() => { setEditProfileError(""); setEditProfileOpen(true); }} className="inline-flex items-center gap-2 rounded-lg border border-[#9CAFC0] bg-transparent px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2081C3]"><Icon name="edit" size={16} /> Edit profile</button>}
       </div>
       <div className="pb-6">
-        <h1 className="text-3xl font-extrabold tracking-tight">{profile.name}</h1><p className="mt-1 text-slate-600">@{profile.kerb}</p>
+        <h1 className="product-page-title">{profile.name}</h1><p className="mt-1 text-slate-600">@{profile.kerb}</p>
         {profile.bio ? <p className="mt-3 max-w-2xl whitespace-pre-wrap text-sm text-slate-700">{profile.bio}</p> : isOwnProfile && <button type="button" onClick={() => { setEditProfileError(""); setEditProfileOpen(true); }} className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-[#08679e]"><Icon name="plus" size={15} /> Add a bio</button>}
-        <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold"><span className="text-[#2081C3]"><Icon name="star" size={15} /></span>{profile.rating == null ? "No ratings yet" : `${profile.rating.toFixed(1)} · ${profile.reviewCount} ${profile.reviewCount === 1 ? "review" : "reviews"}`}</p>{profile.rating != null && <p className="mt-1 text-xs text-slate-500">As requester: {profile.ratingAsRequester?.toFixed(1) ?? "—"} ({profile.reviewsAsRequester ?? 0}) · As acceptor: {profile.ratingAsAcceptor?.toFixed(1) ?? "—"} ({profile.reviewsAsAcceptor ?? 0})</p>}{profile.frequentTags?.length ? <p className="mt-2 text-xs text-slate-600">Often praised for: {profile.frequentTags.map(item => item.tag).join(" · ")}</p> : null}{profile.rank > 0 && <p className="mt-2 text-sm font-semibold">Community rank #{profile.rank}</p>}<p className="mt-2 text-xs text-slate-500">{profile.createdAt ? `SideQuest member since ${new Date(profile.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })}` : "SideQuest member"}</p>
+        <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold"><span className="text-[#2081C3]"><Icon name="star" size={15} /></span>{profile.rating == null ? "No ratings yet" : `${profile.rating.toFixed(1)} · ${profile.reviewCount} ${profile.reviewCount === 1 ? "review" : "reviews"}`}</p>{profile.rating != null && <p className="mt-1 text-xs text-slate-500">As requester: {profile.ratingAsRequester?.toFixed(1) ?? "—"} ({profile.reviewsAsRequester ?? 0}) · As helper: {profile.ratingAsAcceptor?.toFixed(1) ?? "—"} ({profile.reviewsAsAcceptor ?? 0})</p>}{profile.frequentTags?.length ? <p className="mt-2 text-xs text-slate-600">Often praised for: {profile.frequentTags.map(item => item.tag).join(" · ")}</p> : null}{profile.rank > 0 && <p className="mt-2 text-sm font-semibold">Community rank #{profile.rank}</p>}<p className="mt-2 text-xs text-slate-500">{profile.createdAt ? `Busy Beaver member since ${new Date(profile.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })}` : "Busy Beaver member"}</p>
       </div>
-      <div className="grid grid-cols-3 border-y border-[#BED8D4] py-6"><div className="border-r border-[#BED8D4] px-1 text-center sm:px-3"><p className="text-2xl font-extrabold">{profile.postedQuests}</p><p className="mt-1 text-xs text-slate-500 sm:text-sm">Quests posted</p></div><div className="px-1 text-center sm:px-3 border-r border-[#BED8D4]"><p className="text-2xl font-extrabold">{profile.completedQuests}</p><p className="mt-1 text-xs text-slate-500 sm:text-sm">Quests completed</p></div><div className="px-1 text-center sm:px-3"><p className="text-2xl font-extrabold">${(profile.totalConfirmedEarningsCents / 100).toFixed(2)}</p><p className="mt-1 text-xs text-slate-500 sm:text-sm">Reward</p></div></div>
+      <dl className="flex flex-wrap gap-x-7 gap-y-2 border-y border-[var(--sq-border)] py-4">
+        <div className="flex items-baseline gap-2"><dt className="text-sm text-[var(--sq-text-muted)]">Quests posted</dt><dd className="font-extrabold">{profile.postedQuests}</dd></div>
+        <div className="flex items-baseline gap-2"><dt className="text-sm text-[var(--sq-text-muted)]">Quests completed</dt><dd className="font-extrabold">{profile.completedQuests}</dd></div>
+      </dl>
       <section className="py-6"><h2 className="text-xl font-extrabold">Quest reviews</h2>{reviewReportNotice && <p role="status" className="mt-2 text-sm text-green-700">{reviewReportNotice}</p>}{profile.reviews.length ? <div className="mt-3 divide-y divide-[#BED8D4]">{profile.reviews.map((review, index) => <article key={`${review.id ?? review.createdAt}-${index}`} className="py-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold uppercase text-slate-500">{review.role === "requester" ? "Requester review" : "Acceptor review"} · {new Date(review.createdAt).toLocaleDateString()}</p><span className="font-bold text-amber-500">{"★".repeat(review.rating)}{"☆".repeat(5 - review.rating)}</span></div>{review.tags.length > 0 && <div className="mt-2 flex flex-wrap gap-2">{review.tags.map(tag => <span key={tag} className="rounded-full bg-[#E5F1F3] px-3 py-1 text-xs font-semibold text-slate-600">{tag}</span>)}</div>}{review.text && <p className="mt-2 text-sm text-slate-600">{review.text}</p>}{review.id && <button type="button" onClick={() => { setReportReview(review); setReviewReportError(""); }} className="mt-2 text-xs font-semibold text-slate-500 hover:text-red-700">Report review</button>}</article>)}</div> : <p className="mt-3 text-sm text-slate-500">No reviews yet.</p>}</section>
     </section>
     {editProfileOpen && isOwnProfile && <div className="fixed inset-0 z-[899] grid place-items-center bg-[#102A3A]/45 p-4" onMouseDown={event => { if (event.target === event.currentTarget && !editProfileSaving) setEditProfileOpen(false); }}><form onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); void saveOwnProfile(String(form.get("name") ?? ""), String(form.get("bio") ?? ""), currentProfileImageId); }} className="grid w-full max-w-lg gap-4 rounded-xl border border-[#BED8D4] bg-white p-5 shadow-xl"><div className="flex items-center justify-between"><h2 className="text-xl font-extrabold">Edit profile</h2><button type="button" aria-label="Close edit profile" onClick={() => setEditProfileOpen(false)} className="rounded p-1 text-slate-500 hover:bg-slate-100"><Icon name="x" size={20} /></button></div><label className="grid gap-1 text-sm font-semibold">Display name<input name="name" required maxLength={80} defaultValue={profile.name} className="rounded-lg border border-[#BED8D4] px-3 py-2 font-normal" /></label><label className="grid gap-1 text-sm font-semibold">Bio<textarea name="bio" maxLength={300} defaultValue={profile.bio ?? ""} placeholder="A little about you…" className="min-h-24 rounded-lg border border-[#BED8D4] px-3 py-2 font-normal" /><span className="text-xs font-normal text-slate-500">Up to 300 characters</span></label>{editProfileError && <p role="alert" className="text-sm text-red-700">{editProfileError}</p>}<div className="flex justify-end gap-2"><button type="button" onClick={() => setEditProfileOpen(false)} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600">Cancel</button><button type="submit" disabled={editProfileSaving} className="rounded-lg bg-[#08679e] px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{editProfileSaving ? "Saving…" : "Save changes"}</button></div></form></div>}
@@ -317,7 +289,7 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   const hasQuery = lookupQuery.trim().length > 0;
   const queryReady = lookupQuery.trim().length >= 2;
   return <main className="people-discovery-page min-h-[calc(100dvh-64px)] px-5 py-7 sm:px-8"><section className="mx-auto max-w-[680px]">
-    <h1 className="mb-4 text-xl font-bold tracking-tight text-[#102A3A]">Search people</h1>
+    <h1 className="product-page-title mb-4">People</h1>
     <div ref={searchAreaRef} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchFocused(false); }}>
       <div className="people-search-field flex h-12 items-center gap-3 rounded-xl border border-transparent px-4 transition focus-within:border-[#2081C3] focus-within:ring-2 focus-within:ring-[#2081C3]/15">
         <Icon name="search" size={19} /><label htmlFor="people-search" className="sr-only">Search by name or username</label>

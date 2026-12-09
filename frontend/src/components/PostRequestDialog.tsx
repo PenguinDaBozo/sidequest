@@ -1,7 +1,7 @@
 import { apiFetch } from "../api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, FormEvent } from "react";
-import Icon, { type IconName } from "./Icon";
+import Icon from "./Icon";
 import AddressLookup, { type GeocodedAddress } from "./AddressLookup";
 import { addressPolicyError } from "../data/addressPolicy";
 import { inputSchemas, MAX_REWARD_CENTS } from "../data/validation";
@@ -13,10 +13,8 @@ type DeadlinePreset = "1 hour" | "3 hours" | "Today" | "24 hours" | "Custom";
 type QuestPhoto = UploadedImage & { name: string };
 type PaymentProfile = { preferredPaymentMethod?: string };
 const paymentMethods = ["Cash", "PayPal", "Venmo", "Cash App", "Zelle", "Other"];
-const categoryOptions: { value: string; icon: IconName }[] = [
-  { value: "Delivery", icon: "truck" }, { value: "Moving", icon: "grid" },
-  { value: "Home Help", icon: "home" }, { value: "Tech", icon: "wrench" }, { value: "Academic", icon: "book" },
-];
+const categoryOptions = ["Delivery", "Moving", "Home Help", "Tech", "Academic"];
+const deadlineOptions: DeadlinePreset[] = ["1 hour", "3 hours", "Today", "24 hours", "Custom"];
 const inputClass = "post-request-field";
 const localDateValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const localTimeValue = (date: Date) => `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -103,6 +101,14 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
   }, [photoPreviewIndex]);
   useEffect(() => {
     if (!open) return;
+    if (!dirty.current) {
+      const current = new Date();
+      const tomorrow = new Date(current.getTime() + 24 * 60 * 60 * 1000);
+      setNow(current);
+      setPresetDeadline(tomorrow);
+      setCustomDate(localDateValue(tomorrow));
+      setCustomTime(localTimeValue(tomorrow));
+    }
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, [open]);
@@ -119,7 +125,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
     if (deadlinePreset === "Custom") return new Date(`${customDate}T${customTime}`);
     return presetDeadline;
   }, [deadlinePreset, presetDeadline, customDate, customTime]);
-  const locationCaption = isLostFound ? "Last seen location" : category === "Delivery" ? "Pickup location" : "Quest location";
+  const locationCaption = isLostFound ? "Last seen location" : category === "Delivery" ? "Pickup location" : "Location";
 
   useEffect(() => {
     if (!open || !dropoffPrefill.text || dropoffPrefill.address) return;
@@ -222,7 +228,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
     const end = deadlinePreset === "Custom" ? new Date(`${fields.get("endDate")}T${fields.get("endTime")}`) : endDate;
     if (!Number.isFinite(end.getTime()) || end <= start || end.getTime() <= Date.now()) { setError("Choose a future deadline."); return; }
     const selectedCategory = String(fields.get("category") ?? "");
-    if (!categoryOptions.some(option => option.value === selectedCategory)) { setError("Choose a quest category."); return; }
+    if (!categoryOptions.includes(selectedCategory)) { setError("Choose a quest category."); return; }
     const pickupAddress = pickup?.address || String(fields.get("request-pickup") ?? "").trim();
     const wantsSecondLocation = selectedCategory === "Delivery" ? !sameLocation : isLostFound && includeSecondLocation;
     const dropoffAddress = sameLocation && selectedCategory === "Delivery" ? pickupAddress : dropoff?.address || String(fields.get("request-dropoff") ?? "").trim();
@@ -253,67 +259,72 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
       const message = result?.msg ?? "Quest posted.";
       resetForm();
       onPosted(message, typeof id === "string" || typeof id === "number" ? id : undefined);
-    } catch { setError("Could not reach SideQuest. Your entries are still here; please try again."); }
+    } catch { setError("Could not reach Busy Beaver. Your entries are still here; please try again."); }
     finally { setBusy(false); }
   }
 
   const pickupSummary = pickup && (pickup.buildingName || pickup.displayLabel || pickup.address);
   const dropoffSummary = dropoff && (dropoff.buildingName || dropoff.displayLabel || dropoff.address);
+  const showDropoff = category === "Delivery" ? !sameLocation : isLostFound && includeSecondLocation;
+  const deadlineMessage = deadlinePreset === "Today" && todayUnavailable
+    ? "No time remains today. Choose another deadline."
+    : Number.isFinite(endDate.getTime()) ? dueLabel(endDate) : "Choose a valid deadline.";
   return <dialog ref={dialog} aria-labelledby="post-request-title"
     onClick={event => { if (event.target === dialog.current) requestClose(); }}
     onCancel={event => { event.preventDefault(); requestClose(); }}
-    className="post-request-dialog m-auto w-[calc(100%-2rem)] max-w-[600px] overflow-hidden rounded-2xl border border-[var(--sq-border)] bg-[var(--sq-surface)] p-0 text-[var(--sq-text)] shadow-2xl backdrop:bg-[#102A3A]/50">
-    <div className="post-request-header"><div><h2 id="post-request-title">Post a quest</h2><p>What can someone help you with today?</p></div><button type="button" onClick={requestClose} disabled={busy || photoUploading} aria-label="Close post a quest" className="post-request-close"><Icon name="x" size={19} /></button></div>
+    className="post-request-dialog">
+    <div className="post-request-header"><div><h2 id="post-request-title">Post a quest</h2><p>Tell someone at MIT what you need.</p></div><button type="button" onClick={requestClose} disabled={busy || photoUploading} aria-label="Close post a quest" className="post-request-close"><Icon name="x" size={19} /></button></div>
     <form onSubmit={submit} onChange={() => { markDirty(); setError(""); }} aria-busy={busy} className="post-request-form">
       <div className="post-request-scroll">
-        <section className="post-request-section" aria-labelledby="quest-details-heading">
-          <h3 id="quest-details-heading">Quest details</h3>
-          <label className="post-request-label" htmlFor="quest-title">Quest title</label>
-          <input id="quest-title" name="title" value={title} onChange={event => { setTitle(event.target.value); setError(""); }} maxLength={80} placeholder="Help me find my keys" required className={inputClass} />
-          <p className="post-request-counter">{title.length}/80</p>
-          <label className="post-request-label" htmlFor="quest-description">Description</label>
-          <textarea id="quest-description" name="description" value={description} onChange={event => { setDescription(event.target.value); setError(""); }} maxLength={1000} rows={3} placeholder="Describe what you need help with..." required className={`${inputClass} post-request-description`} />
-          <p className="post-request-counter">{description.length}/1,000</p>
-          <label className="post-request-label" htmlFor="quest-category">Category</label>
-          <div className="post-request-category-row"><select id="quest-category" name="category" value={category} onChange={event => { setCategory(event.target.value); setError(""); }} required className={inputClass}><option value="" disabled>Select a category</option>{categoryOptions.map(option => <option key={option.value} value={option.value}>{option.value}</option>)}</select>{category && <span className="post-request-category-icon"><Icon name={categoryOptions.find(option => option.value === category)?.icon ?? "grid"} size={19} /></span>}</div>
-          <div className="post-request-photo-block"><div><p className="post-request-label">Photos <span className="font-normal text-[var(--sq-text-muted)]">Optional · up to 4</span></p><p className="post-request-help">Show what you need help with.</p></div>
-            <input ref={photoInput} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple className="sr-only" aria-label="Add quest photos from your camera or library" onChange={handlePhotoChange} />
+        <section className="post-request-section" aria-label="Quest details">
+          <div className="post-request-group">
+            <div className="post-request-label-row"><label className="post-request-label" htmlFor="quest-title">Title</label>{title.length >= 64 && <span id="quest-title-limit" className="post-request-counter">{80 - title.length} left</span>}</div>
+            <input id="quest-title" name="title" aria-describedby={title.length >= 64 ? "quest-title-limit" : undefined} value={title} onChange={event => setTitle(event.target.value)} maxLength={80} placeholder="e.g. Move a desk to New House" required className={inputClass} />
+          </div>
+          <div className="post-request-group">
+            <div className="post-request-label-row"><label className="post-request-label" htmlFor="quest-description">What do you need?</label>{description.length >= 900 && <span id="quest-description-limit" className="post-request-counter">{1_000 - description.length} left</span>}</div>
+            <textarea id="quest-description" name="description" aria-describedby={description.length >= 900 ? "quest-description-limit" : undefined} value={description} onChange={event => setDescription(event.target.value)} maxLength={1000} rows={2} placeholder="Include anything a helper should know." required className={`${inputClass} post-request-description`} />
+          </div>
+          <div className="post-request-category-location">
+            <label className="post-request-group"><span className="post-request-label">Category</span><select id="quest-category" name="category" value={category} onChange={event => setCategory(event.target.value)} required className={inputClass}><option value="" disabled>Choose a category</option>{categoryOptions.map(option => <option key={option}>{option}</option>)}</select></label>
+            <AddressLookup id="request-pickup" label={locationCaption} placeholder="MIT building or address" initialSuggestions={pickupSuggestions} onSelect={address => { setPickup(address); if (address?.roomNumber) setPickupRoom(address.roomNumber); setPickupInstructions(address?.additionalInstructions ?? ""); }} onUseTypedAddress={value => void resolveTypedAddress(value, "pickup")} />
+          </div>
+          {pickup && <div className="post-request-location-summary"><Icon name="location" size={17} /><div><strong>{pickupSummary}</strong>{pickupRoom && <span> · Room {pickupRoom}</span>}<p>{pickup.buildingId ? `${pickup.buildingId} · ` : ""}{pickup.streetAddress || pickup.subtitle || pickup.address}</p></div></div>}
+          {category === "Delivery" && <label className="post-request-secondary-toggle"><input type="checkbox" checked={sameLocation} onChange={event => setSameLocation(event.target.checked)} />Use the same pickup and drop-off location</label>}
+          {category !== "Delivery" && isLostFound && <label className="post-request-secondary-toggle"><input type="checkbox" checked={includeSecondLocation} onChange={event => setIncludeSecondLocation(event.target.checked)} />Add a return or meeting location</label>}
+          {showDropoff && <div className="post-request-secondary-location"><AddressLookup id="request-dropoff" label={category === "Delivery" ? "Drop-off" : "Return or meeting location"} placeholder="MIT building or address" initialValue={dropoffPrefill.text} initialAddress={resolvedDropoffPrefill ?? dropoffPrefill.address} initialSuggestions={legacyDropoffSuggestions} onSelect={address => { dropoffEdited.current = true; setDropoff(address); if (address?.roomNumber) setDropoffRoom(address.roomNumber); setDropoffInstructions(address?.additionalInstructions ?? ""); }} onUseTypedAddress={value => void resolveTypedAddress(value, "dropoff")} />{dropoff && <div className="post-request-location-summary"><Icon name="location" size={17} /><div><strong>{dropoffSummary}</strong>{dropoffRoom && <span> · Room {dropoffRoom}</span>}<p>{dropoff.buildingId ? `${dropoff.buildingId} · ` : ""}{dropoff.streetAddress || dropoff.subtitle || dropoff.address}</p></div></div>}</div>}
+          <details className="post-request-disclosure"><summary>Room or meeting instructions</summary><div className="post-request-location-detail-grid">
+            <label>Room number (optional)<input value={pickupRoom} onChange={event => setPickupRoom(event.target.value)} maxLength={30} placeholder="e.g. 407" className={inputClass} /><span>Room numbers are user-provided. Outdoor routing uses the building coordinates.</span></label>
+            <label>{category === "Delivery" ? "Pickup instructions" : "Meeting instructions"}<textarea value={pickupInstructions} onChange={event => setPickupInstructions(event.target.value)} maxLength={300} rows={2} placeholder="Lobby or entrance details" className={inputClass} /></label>
+            {showDropoff && <><label>{category === "Delivery" ? "Drop-off room" : "Return or meeting room"} (optional)<input value={dropoffRoom} onChange={event => setDropoffRoom(event.target.value)} maxLength={30} placeholder="e.g. 407" className={inputClass} /></label><label>{category === "Delivery" ? "Drop-off instructions" : "Return or meeting instructions"}<textarea value={dropoffInstructions} onChange={event => setDropoffInstructions(event.target.value)} maxLength={300} rows={2} placeholder="Lobby or entrance details" className={inputClass} /></label></>}
+          </div></details>
+        </section>
+
+        <section className="post-request-section" aria-label="Reward and deadline">
+          <div className="post-request-pair">
+            <div className="post-request-group"><label htmlFor="quest-reward" className="post-request-label">Reward</label><div className="post-request-money"><span aria-hidden="true">$</span><input id="quest-reward" name="pay" type="number" inputMode="decimal" min="3" max={(MAX_REWARD_CENTS / 100).toFixed(2)} step="0.01" value={pay} onChange={event => setPay(event.target.value)} required className={inputClass} /></div></div>
+            <div className="post-request-group"><label htmlFor="quest-deadline" className="post-request-label">Deadline</label><select id="quest-deadline" aria-describedby="quest-deadline-result" value={deadlinePreset} onChange={event => chooseDeadline(event.target.value as DeadlinePreset)} className={inputClass}>{deadlineOptions.map(option => <option key={option} disabled={option === "Today" && todayUnavailable}>{option}</option>)}</select>{deadlinePreset !== "Custom" && <p id="quest-deadline-result" className="post-request-help">{deadlineMessage}</p>}</div>
+          </div>
+          {deadlinePreset === "Custom" && <><div className="post-request-pair"><label className="post-request-group"><span className="post-request-label">Date</span><input type="date" name="endDate" min={localDateValue(now)} value={customDate} onChange={event => setCustomDate(event.target.value)} required className={inputClass} /></label><label className="post-request-group"><span className="post-request-label">Time</span><input type="time" name="endTime" value={customTime} onChange={event => setCustomTime(event.target.value)} required className={inputClass} /></label></div><p id="quest-deadline-result" className="post-request-help">{deadlineMessage}</p></>}
+          <details className="post-request-disclosure"><summary>Payment method <span>{paymentMethod}</span></summary><div className="post-request-group post-request-payment-details">
+            <select aria-label="Payment method" value={paymentMethod} onChange={event => setPaymentMethod(event.target.value)} className={inputClass}>{paymentMethods.map(method => <option key={method}>{method}</option>)}</select>
+            <p className="post-request-help">Pay the helper directly using the selected method.</p>
+          </div></details>
+        </section>
+
+        <section className="post-request-section" aria-label="Quest photos">
+          <div className="post-request-photo-block">
+            <input ref={photoInput} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden onChange={handlePhotoChange} />
             {!photos.length ? <button type="button" className="post-request-dropzone" disabled={busy || photoUploading} onClick={() => photoInput.current?.click()} onDragOver={event => event.preventDefault()} onDrop={handlePhotoDrop}>
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6"><path d="M4 5a2 2 0 0 1 2-2h8M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M15 3h6m-3-3v6M8 16l3-3 2 2 2-2 3 3M8 9h.01" /></svg>
-              <strong>{photoUploading ? photoProgress : "Add photos"}</strong><span>Choose photos or drag them here</span>
+              <strong>{photoUploading ? photoProgress : "Add photos"}</strong><span>Optional · up to 4</span>
             </button> : <div className="post-request-photos">{photos.map((photo, index) => <figure key={photo.id} draggable={!photoUploading} onDragStart={event => { event.dataTransfer.setData("text/plain", String(index)); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const from = Number(event.dataTransfer.getData("text/plain")); if (Number.isInteger(from) && from !== index) setPhotos(current => { const next = [...current]; const [item] = next.splice(from, 1); next.splice(index, 0, item); markDirty(); return next; }); }} className="post-request-photo"><button type="button" className="post-request-photo-preview" aria-label={`Preview photo ${index + 1}: ${photo.name}`} onClick={event => { photoPreviewTrigger.current = event.currentTarget; setPhotoPreviewIndex(index); }}><img src={photo.url} alt={photo.name} /><span>View</span></button><figcaption>{index === 0 ? "Primary photo" : photo.name}</figcaption><div className="post-request-photo-actions"><button type="button" aria-label={`Move photo ${index + 1} earlier`} disabled={index === 0 || photoUploading} onClick={() => reorderPhoto(index, -1)}>←</button><button type="button" aria-label={`Move photo ${index + 1} later`} disabled={index === photos.length - 1 || photoUploading} onClick={() => reorderPhoto(index, 1)}>→</button><button type="button" aria-label={`Remove photo ${index + 1}`} disabled={photoUploading} onClick={() => { markDirty(); setPhotos(current => current.filter(item => item.id !== photo.id)); }}>×</button></div></figure>)}
               {photos.length < 4 && <button type="button" className="post-request-add-photo" disabled={busy || photoUploading} onClick={() => photoInput.current?.click()}><span aria-hidden="true">＋</span>Add more</button>}</div>}
             {photoUploading && <p role="status" className="post-request-help">{photoProgress}</p>}{photoError && <p role="alert" className="post-request-error">{photoError}</p>}
           </div>
         </section>
-
-        <section className="post-request-section" aria-labelledby="reward-payment-heading"><h3 id="reward-payment-heading">Reward &amp; payment</h3>
-          <div className="post-request-reward-grid"><div><label htmlFor="quest-reward" className="post-request-label">Reward</label><div className="post-request-money"><span>$</span><input id="quest-reward" name="pay" type="number" inputMode="decimal" min="3" max={(MAX_REWARD_CENTS / 100).toFixed(2)} step="0.01" value={pay} onChange={event => { setPay(event.target.value); setError(""); }} required className={inputClass} /></div><div className="post-request-quick-pay">{[5, 10, 15, 20].map(amount => <button key={amount} type="button" aria-pressed={Number(pay) === amount} onClick={() => { markDirty(); setPay(String(amount)); setError(""); }} className={Number(pay) === amount ? "is-selected" : ""}>${amount}</button>)}</div></div>
-            <label className="post-request-label" htmlFor="quest-payment-method">Payment method<select id="quest-payment-method" name="paymentMethod" value={paymentMethod} onChange={event => setPaymentMethod(event.target.value)} required className={inputClass}>{paymentMethods.map(method => <option key={method}>{method}</option>)}</select></label>
-          </div><p className="post-request-help">Payment happens directly between quest participants. SideQuest does not process payments.</p>
-        </section>
-
-        <section className="post-request-section" aria-labelledby="quest-location-heading"><h3 id="quest-location-heading">Location</h3>
-          {category === "Delivery" && <div className="post-request-location-heading"><span>Pickup</span><label><input type="checkbox" checked={sameLocation} onChange={event => { setSameLocation(event.target.checked); markDirty(); }} />Same location for pickup and return</label></div>}
-          <AddressLookup id="request-pickup" label={locationCaption} placeholder="MIT building, room, or address" initialSuggestions={pickupSuggestions} onSelect={address => { setPickup(address); if (address?.roomNumber) setPickupRoom(address.roomNumber); setPickupInstructions(address?.additionalInstructions ?? ""); }} onUseTypedAddress={value => void resolveTypedAddress(value, "pickup")} />
-          {pickup && <div className="post-request-location-summary"><Icon name="location" size={17} /><div><strong>{pickupSummary}</strong>{pickupRoom && <span> · Room {pickupRoom}</span>}<p>{pickup.buildingId ? `${pickup.buildingId} · ` : ""}{pickup.streetAddress || pickup.subtitle || pickup.address}</p></div></div>}
-          {isLostFound && <label className="post-request-secondary-toggle"><input type="checkbox" checked={includeSecondLocation} onChange={event => { setIncludeSecondLocation(event.target.checked); markDirty(); }} />Add an optional return or meeting location</label>}
-          {category === "Delivery" && !sameLocation || isLostFound && includeSecondLocation ? <div className="post-request-secondary-location"><AddressLookup id="request-dropoff" label={category === "Delivery" ? "Drop-off" : "Return or meeting location"} placeholder="MIT building, room, or address" initialValue={dropoffPrefill.text} initialAddress={resolvedDropoffPrefill ?? dropoffPrefill.address} initialSuggestions={legacyDropoffSuggestions} onSelect={address => { dropoffEdited.current = true; setDropoff(address); if (address?.roomNumber) setDropoffRoom(address.roomNumber); setDropoffInstructions(address?.additionalInstructions ?? ""); }} onUseTypedAddress={value => void resolveTypedAddress(value, "dropoff")} />{dropoff && <div className="post-request-location-summary"><Icon name="location" size={17} /><div><strong>{dropoffSummary}</strong>{dropoffRoom && <span> · Room {dropoffRoom}</span>}<p>{dropoff.buildingId ? `${dropoff.buildingId} · ` : ""}{dropoff.streetAddress || dropoff.subtitle || dropoff.address}</p></div></div>}</div> : null}
-          <details className="post-request-instructions"><summary>＋ Add location instructions</summary><div className="post-request-location-detail-grid">
-            <label>Room number (optional)<input value={pickupRoom} onChange={event => setPickupRoom(event.target.value)} maxLength={30} placeholder="e.g. 407" className={inputClass} /><span>Room numbers are user-provided. Outdoor routing uses the building coordinates.</span></label>
-            <label>{category === "Delivery" ? "Pickup instructions" : "Meeting instructions"}<textarea value={pickupInstructions} onChange={event => setPickupInstructions(event.target.value)} maxLength={300} rows={2} placeholder="Lobby or entrance details" className={inputClass} /></label>
-            {(category === "Delivery" && !sameLocation || isLostFound && includeSecondLocation) && <><label>Drop-off room (optional)<input value={dropoffRoom} onChange={event => setDropoffRoom(event.target.value)} maxLength={30} placeholder="e.g. 407" className={inputClass} /></label><label>Drop-off instructions<textarea value={dropoffInstructions} onChange={event => setDropoffInstructions(event.target.value)} maxLength={300} rows={2} placeholder="Lobby or entrance details" className={inputClass} /></label></>}
-          </div></details>
-        </section>
-
-        <section className="post-request-section post-request-deadline" aria-labelledby="quest-deadline-heading"><h3 id="quest-deadline-heading">When do you need it done?</h3>
-          <div className="post-request-deadline-options">{(["1 hour", "3 hours", "Today", "24 hours", "Custom"] as DeadlinePreset[]).map(option => <button type="button" key={option} disabled={option === "Today" && todayUnavailable} aria-pressed={deadlinePreset === option} onClick={() => chooseDeadline(option)} className={deadlinePreset === option ? "is-selected" : ""}>{option}</button>)}</div>
-          {deadlinePreset === "Custom" && <div className="post-request-custom-date"><label>Date<input type="date" name="endDate" min={localDateValue(now)} value={customDate} onChange={event => { setCustomDate(event.target.value); markDirty(); }} required className={inputClass} /></label><label>Time<input type="time" name="endTime" value={customTime} onChange={event => { setCustomTime(event.target.value); markDirty(); }} required className={inputClass} /></label></div>}
-          <p className="post-request-deadline-result">{deadlinePreset === "Today" && todayUnavailable ? "No future time remains today. Choose another deadline." : Number.isFinite(endDate.getTime()) ? dueLabel(endDate) : "Choose a valid deadline."}</p>
-        </section>
-        {error && <p role="alert" className="post-request-error">{error}</p>}
       </div>
-      <div className="post-request-submit-bar"><button type="submit" disabled={busy || photoUploading} className="post-request-submit">{photoUploading ? photoProgress || "Uploading photos…" : busy ? "Posting…" : "Post quest"}</button></div>
+      <div className="post-request-submit-bar">{error && <p role="alert" className="post-request-error mb-2">{error}</p>}<button type="submit" disabled={busy || photoUploading} className="post-request-submit">{photoUploading ? photoProgress || "Uploading photos…" : busy ? "Posting…" : "Post quest"}</button></div>
     </form>
     {confirmDiscard && <div className="post-request-confirm"><div role="alertdialog" aria-modal="true" aria-labelledby="discard-title" className="post-request-confirm-card"><h3 id="discard-title">Discard this quest?</h3><p>Your title, details, and photos will be cleared.</p><div><button type="button" onClick={() => setConfirmDiscard(false)}>Keep editing</button><button type="button" onClick={discardAndClose}>Discard quest</button></div></div></div>}
     {photoPreviewIndex !== null && photos[photoPreviewIndex] && <div ref={photoPreviewRef} role="dialog" aria-modal="true" aria-label={`Photo ${photoPreviewIndex + 1} of ${photos.length}`} tabIndex={-1} className="post-request-photo-lightbox" onClick={event => { if (event.target === event.currentTarget) setPhotoPreviewIndex(null); }}><button type="button" className="post-request-photo-lightbox-close" aria-label="Close photo preview" onClick={() => setPhotoPreviewIndex(null)}>×</button><button type="button" className="post-request-photo-lightbox-nav" aria-label="Previous photo" disabled={photos.length < 2} onClick={() => setPhotoPreviewIndex((photoPreviewIndex + photos.length - 1) % photos.length)}>‹</button><img src={photos[photoPreviewIndex].url} alt={photos[photoPreviewIndex].name} /><button type="button" className="post-request-photo-lightbox-nav" aria-label="Next photo" disabled={photos.length < 2} onClick={() => setPhotoPreviewIndex((photoPreviewIndex + 1) % photos.length)}>›</button><p>{photoPreviewIndex + 1} of {photos.length} · {photos[photoPreviewIndex].name}</p></div>}

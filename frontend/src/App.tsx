@@ -1,5 +1,5 @@
 import { apiFetch } from "./api";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import useDismissible from "./hooks/useDismissible";
 import DropoffPicker, { type SavedAddress } from "./components/DropoffPicker";
 import ExploreTasks from "./pages/ExploreTasks";
@@ -10,7 +10,7 @@ import SignIn from "./pages/SignIn";
 import PostRequestDialog from "./components/PostRequestDialog";
 import AdminPage from "./pages/AdminPage";
 import UserLookupPage from "./pages/UserLookupPage";
-import RequestsPage from "./pages/RequestsPage";
+import RequestsPage, { type QuestSort } from "./pages/RequestsPage";
 import SettingsPage from "./pages/SettingsPage";
 import SupportPage from "./pages/SupportPage";
 import LegalPage from "./pages/LegalPage";
@@ -18,6 +18,7 @@ import Icon from "./components/Icon";
 import Logo from "./components/Logo";
 import Avatar from "./components/Avatar";
 import ChatPopup from "./components/ChatPopup";
+import { isMobileViewport } from "./hooks/useMobileViewport";
 import FeedbackDialog from "./components/FeedbackDialog";
 import TermsAcceptanceDialog from "./components/TermsAcceptanceDialog";
 // import { mapRequests } from "./data/requests";
@@ -28,7 +29,6 @@ import { broadcastAuthLogout } from "./authSession";
 import { applyStoredAppearance } from "./data/appearance";
 
 type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq" | "terms" | "privacy";
-type UserSuggestion = { kerb: string; name: string; pfp?: string | null; rating: number | null };
 type Coordinates = { lat: number; lng: number } | null;
 type NotificationPreferences = { notificationsQuestEnabled: boolean; notificationsMessagesEnabled: boolean; notificationsPaymentsEnabled: boolean; notificationsReviewsEnabled: boolean };
 const defaultNotificationPreferences: NotificationPreferences = { notificationsQuestEnabled: true, notificationsMessagesEnabled: true, notificationsPaymentsEnabled: true, notificationsReviewsEnabled: true };
@@ -62,7 +62,8 @@ function pageFromLocation(): Page {
   if (/^\/privacy\/?$/i.test(window.location.pathname)) return "privacy";
   if (/^\/quests\/[0-9a-fA-F]{24}\/?$/.test(window.location.pathname)) return "active";
   const requestedPage = new URLSearchParams(window.location.search).get("page");
-  return requestedPage && PAGE_NAMES.has(requestedPage as Page) ? requestedPage as Page : "requests";
+  if (requestedPage && PAGE_NAMES.has(requestedPage as Page)) return requestedPage as Page;
+  return /^\/app\/?$/.test(window.location.pathname) && isMobileViewport() ? "map" : "requests";
 }
 
 function questIdFromLocation() {
@@ -91,7 +92,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const { isLoggedIn, checkingSession, authIssue, termsAcceptanceRequired, setTermsAcceptanceRequired, setIsLoggedIn, setUserName, userName, userKerb } = useAuth();
-  const [dropoffOpen, setDropoffOpen] = useState(false);
+  const [locationPurpose, setLocationPurpose] = useState<"saved" | "nearby" | null>(null);
   const [dropoffAddress, setDropoffAddress] = useState(() => localStorage.getItem("sidequest-default-dropoff") || "Current location");
   const [dropoffCoordinates, setDropoffCoordinates] = useState<Coordinates>(selectedDropoffCoordinates);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -101,21 +102,19 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [requests, setRequests] = useState<Request[]>([]);
   const [requestsError, setRequestsError] = useState("");
+  const [requestsLoading, setRequestsLoading] = useState(true);
   const [selectedRequestId, setSelectedRequestId] = useState<string | number>(questIdFromLocation);
   const [routeRequest, setRouteRequest] = useState<Request | null>(null);
-  const [routeRequestLoading, setRouteRequestLoading] = useState(false);
+  const [routeRequestLoading, setRouteRequestLoading] = useState(() => Boolean(questIdFromLocation()));
+  const [routeRequestError, setRouteRequestError] = useState("");
   const [questToEditId, setQuestToEditId] = useState("");
   const [query, setQuery] = useState("");
-  const [userSearchQuery, setUserSearchQuery] = useState("");
-  const [userProfileKerb, setUserProfileKerb] = useState("");
-  const [userSearchVersion, setUserSearchVersion] = useState(0);
-  const [userSuggestions, setUserSuggestions] = useState<UserSuggestion[]>([]);
-  const [userSuggestionsOpen, setUserSuggestionsOpen] = useState(false);
-  const [userSuggestionsLoading, setUserSuggestionsLoading] = useState(false);
-  const [userSuggestionIndex, setUserSuggestionIndex] = useState(-1);
+  const [category, setCategory] = useState("All");
+  const [questSort, setQuestSort] = useState<QuestSort | null>(null);
+  const [userProfileKerb, setUserProfileKerb] = useState(() => new URLSearchParams(window.location.search).get("person") ?? "");
   const [stage, setStage] = useState<1 | 2 | 3>(1);
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatRequestId, setChatRequestId] = useState("");
+  const [chatEntry, setChatEntry] = useState({ questId: "" });
   const [chatUnread, setChatUnread] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [showAllNotifications, setShowAllNotifications] = useState(false);
@@ -124,8 +123,9 @@ export default function App() {
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const notificationTriggerRef = useRef<HTMLButtonElement>(null);
   const chatTriggerRef = useRef<HTMLButtonElement>(null);
+  const mobileChatTriggerRef = useRef<HTMLButtonElement>(null);
+  const mobileNavRef = useRef<HTMLElement>(null);
   const menuRef = useDismissible<HTMLElement>(menuOpen, () => setMenuOpen(false), "global-popover", [menuTriggerRef]);
-  const userSearchRef = useDismissible<HTMLFormElement>(userSuggestionsOpen, () => setUserSuggestionsOpen(false), "global-popover");
   const notificationPanelRef = useDismissible<HTMLElement>(notificationOpen, () => setNotificationOpen(false), "global-popover", [notificationTriggerRef]);
 
   async function signOut() {
@@ -145,52 +145,15 @@ export default function App() {
     window.location.assign(`${window.location.origin}/cdn-cgi/access/logout?returnTo=${returnTo}`);
   }
 
-  function openHeaderUserProfile(user: UserSuggestion) {
-    setUserProfileKerb(user.kerb);
-    setUserSearchQuery("");
-    setUserSuggestionsOpen(false);
-    setUserSuggestionIndex(-1);
-    setUserSearchVersion(version => version + 1);
-    void apiFetch("/api/users/recent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kerb: user.kerb }) });
-    navigate("users");
-  }
-
-  async function submitHeaderUserSearch() {
-    const search = userSearchQuery.trim();
-    if (search.length < 2) return;
-    let matches = userSuggestions;
-    if (!matches.length || userSuggestionsLoading) {
-      try {
-        const response = await apiFetch(`/api/users/search?q=${encodeURIComponent(search)}`);
-        const result = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(result?.msg ?? "Could not search users.");
-        matches = result?.data?.users ?? [];
-      } catch {
-        setUserSuggestionsOpen(false);
-        setUserSearchVersion(version => version + 1);
-        navigate("users");
-        return;
-      }
-    }
-    const normalized = search.toLocaleLowerCase();
-    const match = (userSuggestionIndex >= 0 ? matches[userSuggestionIndex] : undefined)
-      ?? matches.find(user => user.kerb.toLocaleLowerCase() === normalized || user.name.toLocaleLowerCase() === normalized)
-      ?? matches[0];
-    if (match) openHeaderUserProfile(match);
-    else {
-      setUserProfileKerb("");
-      setUserSuggestionsOpen(false);
-      setUserSearchVersion(version => version + 1);
-      navigate("users");
-    }
-  }
   const selectedRequest = (page === "active" && String(routeRequest?.id) === String(selectedRequestId) ? routeRequest : null)
     ?? requests.find((request) => String(request.id) === String(selectedRequestId))
     ?? (page === "active" ? undefined : requests[0]);
   const activeAcceptedQuestCount = requests.filter(request => request.helper === userKerb
     && ["in_progress", "pending_review", "awaiting_payment", "payment_sent", "disputed"].includes(request.status ?? "open")).length;
   const compactQuestHeader = page === "active" && Boolean(selectedRequest);
-  const showMobileNavigation = page !== "active" && !chatOpen;
+  const showMobileNavigation = page !== "active" || chatOpen;
+  const activeMapQuests = useMemo(() => requests.filter(request => request.status === "in_progress"
+    && request.helper === userKerb && (category === "All" || request.category === category)), [requests, userKerb, category]);
 
   useEffect(() => {
     if (checkingSession || isLoggedIn || termsAcceptanceRequired || !isProtectedAppPath()) return;
@@ -209,7 +172,11 @@ export default function App() {
   }, [page, selectedRequest?.id]);
 
   useEffect(() => {
-    const restorePage = () => { setPage(pageFromLocation()); setSelectedRequestId(questIdFromLocation()); };
+    const restorePage = () => {
+      setPage(pageFromLocation());
+      setSelectedRequestId(questIdFromLocation());
+      setUserProfileKerb(new URLSearchParams(window.location.search).get("person") ?? "");
+    };
     window.addEventListener("popstate", restorePage);
     return () => window.removeEventListener("popstate", restorePage);
   }, []);
@@ -218,6 +185,7 @@ export default function App() {
     if (!isLoggedIn || page !== "active" || !selectedRequestId) { setRouteRequest(null); setRouteRequestLoading(false); return; }
     const controller = new AbortController();
     setRouteRequestLoading(true);
+    setRouteRequestError("");
     let inFlight = false;
     const refresh = () => {
       if (inFlight) return;
@@ -227,11 +195,15 @@ export default function App() {
         if (response.status === 404 && !controller.signal.aborted) {
           setRouteRequest(null);
           setRequests(current => current.filter(request => String(request.id) !== String(selectedRequestId)));
+          setRouteRequestError("");
+          return null;
         }
-        return response.ok ? (await response.json()).data : null;
+        if (!response.ok) throw new Error("We couldn’t load this quest. Try again in a moment.");
+        return (await response.json()).data;
       })
       .then(raw => {
         if (!raw || controller.signal.aborted) return;
+        setRouteRequestError("");
         const cents = Number.isSafeInteger(raw.rewardCents) ? raw.rewardCents : Math.round(Number(raw.pay) * 100);
         setRouteRequest({
           id: raw._id, title: raw.title ?? raw.description, description: raw.description, category: raw.category ?? "Uncategorized",
@@ -239,6 +211,8 @@ export default function App() {
           distance: "", posted: raw.createdAt ? new Date(raw.createdAt).toLocaleString() : "Posting time unavailable", lat: raw.lat ?? null, lng: raw.lng ?? null,
           poster: raw.requesterName ?? raw.requester ?? "Unknown user", start: raw.start ?? null, end: raw.end ?? null, pickup: raw.pickup ?? null, dropoff: raw.dropoff ?? null, pickupLocation: raw.pickupLocation ?? null, dropoffLocation: raw.dropoffLocation ?? null,
           requesterRating: raw.requesterRating ?? null,
+          requesterReviewCount: raw.requesterReviewCount ?? 0,
+          paymentMethod: raw.paymentMethod ?? null,
             createdAt: raw.createdAt ?? null, expiresAt: raw.expiresAt ?? null, expired: Boolean(raw.expired), expirationGraceUntil: raw.expirationGraceUntil ?? null, lastCancellation: raw.lastCancellation ?? null, imageUrl: raw.imageUrl ?? null, imageUrls: Array.isArray(raw.imageUrls) ? raw.imageUrls : raw.imageUrl ? [raw.imageUrl] : [],
           status: raw.status, questStage: raw.questStage, helper: raw.helper ?? null, requester: raw.requester ?? null, acceptedAt: raw.acceptedAt ?? null,
           agreementSnapshot: raw.agreementSnapshot, completionSubmission: raw.completionSubmission, completionReceipt: raw.completionReceipt, requesterApprovedAt: raw.requesterApprovedAt ?? null,
@@ -247,7 +221,7 @@ export default function App() {
           ...deliveryFields(raw),
         });
       })
-      .catch(() => {})
+      .catch(() => { if (!controller.signal.aborted) setRouteRequestError("We couldn’t load this quest. Try again in a moment."); })
       .finally(() => { inFlight = false; if (!controller.signal.aborted) setRouteRequestLoading(false); });
     };
     refresh();
@@ -256,33 +230,22 @@ export default function App() {
   }, [isLoggedIn, page, selectedRequestId, requestsVersion]);
 
   useEffect(() => {
-    const search = userSearchQuery.trim();
-    if (search.length < 2) { setUserSuggestions([]); setUserSuggestionsLoading(false); return; }
-    const controller = new AbortController();
-    setUserSuggestionsLoading(true);
-    const timer = window.setTimeout(() => {
-      apiFetch(`/api/users/search?q=${encodeURIComponent(search)}`, { signal: controller.signal })
-        .then(async response => response.ok ? response.json() : null)
-        .then(result => { if (!controller.signal.aborted) { setUserSuggestions(result?.data?.users ?? []); setUserSuggestionsLoading(false); } })
-        .catch(() => { if (!controller.signal.aborted) { setUserSuggestions([]); setUserSuggestionsLoading(false); } });
-    }, 300);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [userSearchQuery]);
-
-  useEffect(() => {
   if (!isLoggedIn) {
     setRequests([]);
     setRequestsError("");
+    setRequestsLoading(true);
     return;
   }
 
   let cancelled = false;
 
+  const controller = new AbortController();
   async function loadRequests() {
     setRequestsError("");
+    setRequestsLoading(true);
 
     try {
-      const response = await apiFetch("/api/get-all-requests");
+      const response = await apiFetch("/api/get-all-requests", { signal: controller.signal });
 
       if (!response.ok) {
         throw new Error("Could not load requests");
@@ -315,6 +278,7 @@ export default function App() {
         expirationGraceUntil?: string | null;
         lastCancellation?: Request["lastCancellation"];
         rating?: number;
+        paymentMethod?: string | null;
         imageUrl?: string;
         imageUrls?: string[];
         status?: string | number;
@@ -323,6 +287,7 @@ export default function App() {
         acceptedAt?: string;
         agreementSnapshot?: Request["agreementSnapshot"];
         completionSubmission?: Request["completionSubmission"];
+        completionReceipt?: Request["completionReceipt"];
         requesterApprovedAt?: string;
         paymentSentAt?: string;
         paymentConfirmedAt?: string;
@@ -361,6 +326,7 @@ export default function App() {
           expirationGraceUntil: request.expirationGraceUntil ?? null,
           lastCancellation: request.lastCancellation ?? null,
           rating: request.rating ?? null,
+          paymentMethod: request.paymentMethod ?? null,
           imageUrl: request.imageUrl ?? null,
           imageUrls: request.imageUrls ?? (request.imageUrl ? [request.imageUrl] : []),
           status: typeof request.status === "number" ? legacyStatus[request.status] ?? "open" : request.status as Request["status"],
@@ -370,6 +336,7 @@ export default function App() {
           acceptedAt: request.acceptedAt ?? null,
           agreementSnapshot: request.agreementSnapshot,
           completionSubmission: request.completionSubmission,
+          completionReceipt: request.completionReceipt,
           requesterApprovedAt: request.requesterApprovedAt ?? null,
           paymentSentAt: request.paymentSentAt ?? null,
           paymentConfirmedAt: request.paymentConfirmedAt ?? null,
@@ -383,6 +350,8 @@ export default function App() {
       if (!cancelled) {
         setRequestsError("Could not load requests.");
       }
+    } finally {
+      if (!cancelled) setRequestsLoading(false);
     }
   }
 
@@ -390,8 +359,9 @@ export default function App() {
 
   return () => {
     cancelled = true;
+    controller.abort();
   };
-}, [isLoggedIn, page, requestsVersion]);
+}, [isLoggedIn, requestsVersion]);
 
   useEffect(() => {
     if (!isLoggedIn) { setNotifications([]); return; }
@@ -428,8 +398,9 @@ export default function App() {
     return () => window.removeEventListener("sq-notification-preferences", updatePreferences);
   }, []);
 
-  function navigate(next: Page) {
-    if (next !== "users") setUserProfileKerb("");
+  function navigate(next: Page, person = "") {
+    setChatOpen(false);
+    setUserProfileKerb(next === "users" ? person : "");
     setPage(next);
     if (next === "map") {
       setSelectedRequestId("");
@@ -442,38 +413,60 @@ export default function App() {
       url.searchParams.delete("page");
     } else if (next === "map") url.searchParams.set("page", "map");
     else url.searchParams.set("page", next);
-    window.history.pushState({ page: next }, "", `${url.pathname}${url.search}${url.hash}`);
+    if (next === "users" && person) url.searchParams.set("person", person);
+    else url.searchParams.delete("person");
+    window.history.pushState({ page: next }, "", `${url.pathname}${url.search}`);
     setMenuOpen(false);
+    window.scrollTo(0, 0);
   }
 
   function navigateQuest(id: string | number) {
+    setChatOpen(false);
     const previousURL = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     setSelectedRequestId(id);
     setRouteRequest(null);
+    setRouteRequestLoading(true);
+    setRouteRequestError("");
     setPage("active");
     window.history.pushState({ page: "active", previousURL }, "", `/quests/${encodeURIComponent(String(id))}`);
     setMenuOpen(false);
+    window.scrollTo(0, 0);
   }
 
   async function acceptSelectedQuest() {
-    if (!selectedRequest) return;
-    try {
-      const response = await apiFetch("/api/connect-request", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ _id: String(selectedRequest.id) }),
-      });
-      const result = await response.json().catch(() => null);
-      if (!response.ok) { window.alert(result?.msg ?? "Could not accept this quest."); return; }
-      const acceptedAt = result?.data?.acceptedAt ?? new Date().toISOString();
-      setRequests(current => current.map(request => String(request.id) === String(selectedRequest.id)
-        ? { ...request, status: "in_progress", helper: userKerb, acceptedAt, agreementSnapshot: result?.data?.agreementSnapshot ?? request.agreementSnapshot }
-        : request));
-      setRouteRequest(current => current && String(current.id) === String(selectedRequest.id)
-        ? { ...current, status: "in_progress", helper: userKerb, acceptedAt, agreementSnapshot: result?.data?.agreementSnapshot ?? current.agreementSnapshot }
-        : current);
-      setRequestsVersion(version => version + 1);
-      setStage(1);
-    } catch { window.alert("Could not reach SideQuest. Try again."); }
+    if (!selectedRequest) throw new Error("This quest is no longer available.");
+    const id = String(selectedRequest.id);
+    const response = await apiFetch("/api/connect-request", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ _id: id }),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.data) {
+      throw new Error(result?.msg ?? "We couldn’t accept this quest. Try again or return to Explore.");
+    }
+    const updated: Partial<Request> = {
+      status: "in_progress",
+      helper: userKerb,
+      acceptedAt: result.data.acceptedAt ?? new Date().toISOString(),
+      agreementSnapshot: result.data.agreementSnapshot ?? selectedRequest.agreementSnapshot,
+    };
+    setRequests(current => current.map(request => String(request.id) === id ? { ...request, ...updated } : request));
+    setRouteRequest(current => current && String(current.id) === id ? { ...current, ...updated } : current);
+    setRequestsVersion(version => version + 1);
+    setStage(1);
+  }
+
+  function openMessages(questId = "") {
+    setMenuOpen(false);
+    setNotificationOpen(false);
+    setChatEntry({ questId });
+    setChatOpen(true);
+    setChatUnread(false);
+    const unread = notifications.filter(item => item.type === "message" && !item.readAt && (!questId || item.requestId === questId));
+    if (!unread.length) return;
+    const ids = new Set(unread.map(item => item._id));
+    unread.forEach(item => { void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" }); });
+    setNotifications(current => current.map(item => ids.has(item._id) ? { ...item, readAt: new Date().toISOString() } : item));
   }
 
   async function deleteSelectedQuest() {
@@ -485,10 +478,10 @@ export default function App() {
       setRequests(current => current.filter(request => String(request.id) !== String(selectedRequest.id)));
       setRequestsVersion(version => version + 1);
       navigate("my-quests");
-    } catch { window.alert("Could not reach SideQuest. Try again."); }
+    } catch { window.alert("Could not reach Busy Beaver. Try again."); }
   }
   if (checkingSession) {
-    return <main className="sign-in"><div className="sign-in-brand"><Logo /></div><p className="sign-in-loading" role="status">Loading SideQuest…</p></main>;
+    return <main className="sign-in"><div className="sign-in-brand"><Logo /></div><p className="sign-in-loading" role="status" aria-live="polite">Signing in…</p></main>;
   }
   if (termsAcceptanceRequired) {
     return <TermsAcceptanceDialog
@@ -510,89 +503,35 @@ export default function App() {
   }
 
   const visibleNotifications = notifications.filter(item => notificationEnabled(item.type, notificationPreferences));
+  const unreadMessages = chatUnread || visibleNotifications.some(item => item.type === "message" && !item.readAt);
 
   return (
     <div className={`app-shell min-h-screen bg-[#F7F9F9] text-[#102A3A] ${showMobileNavigation ? "app-shell--mobile-nav" : ""}`}>
-      <header className={`relative z-50 h-16 border-b ${compactQuestHeader ? "hidden border-neutral-200 bg-white lg:block" : "border-[#BED8D4] bg-[#F7F9F9]"}`}>
-        <div className="flex h-full items-center gap-4 px-4 sm:px-6">
-          <button
-            ref={menuTriggerRef}
-            onClick={() => setMenuOpen(open => !open)}
-            className="grid h-10 w-10 place-items-center rounded-md text-[#102A3A] transition hover:bg-[#BED8D4]/35"
-            aria-label="Open menu"
-          >
-            <Icon name="menu" size={21} />
+      <header className={`product-header ${compactQuestHeader ? "product-header--compact" : ""}`}>
+        <div className="product-header-inner">
+          <button type="button" onClick={() => navigate("map")} aria-label="Busy Beaver home" className="product-wordmark">
+            <Logo decorative />
           </button>
-          <button type="button" onClick={() => navigate("map")} aria-label="SideQuest map" className="shrink-0 rounded text-[18px] font-black tracking-[-0.8px] text-[#102A3A] hover:text-[#08679e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2081C3]">sidequest</button>
-          {!compactQuestHeader && <button onClick={() => setDropoffOpen(true)}
-            className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-2 py-2 text-sm font-semibold text-[#102A3A] hover:bg-[#BED8D4]/30 sm:flex"
-            aria-label="Choose drop-off address">
-            <Icon name="location" size={19} />
-            <span className="max-w-[180px] truncate">{dropoffAddress}</span>
-            <Icon name="chevron" size={15} />
-          </button>}
-
-          {compactQuestHeader ? <div className="flex-1" /> : <form
-            ref={userSearchRef}
-            className={`app-global-search relative flex h-10 min-w-0 flex-1 items-center gap-2 border border-[#BED8D4] bg-white px-4 focus-within:border-[#2081C3] ${userSuggestionsOpen && userSearchQuery.trim().length >= 2 ? "rounded-t-full rounded-b-none" : "rounded-full"}`}
-            onSubmit={(event) => { event.preventDefault(); void submitHeaderUserSearch(); }}
-          >
-            <Icon name="search" size={18} />
-            <label htmlFor="user-search" className="sr-only">
-              Search users
-            </label>
-            <input
-              id="user-search"
-              value={userSearchQuery}
-              onFocus={() => setUserSuggestionsOpen(true)}
-              onChange={(event) => { setUserSearchQuery(event.target.value); setUserSuggestionIndex(-1); setUserSuggestionsOpen(true); }}
-              onKeyDown={event => {
-                if (event.key === "ArrowDown" && userSuggestions.length) { event.preventDefault(); setUserSuggestionIndex(index => (index + 1) % userSuggestions.length); setUserSuggestionsOpen(true); }
-                else if (event.key === "ArrowUp" && userSuggestions.length) { event.preventDefault(); setUserSuggestionIndex(index => index <= 0 ? userSuggestions.length - 1 : index - 1); setUserSuggestionsOpen(true); }
-                else if (event.key === "Enter" && userSuggestionsOpen && userSuggestionIndex >= 0 && userSuggestions[userSuggestionIndex]) {
-                  event.preventDefault();
-                  openHeaderUserProfile(userSuggestions[userSuggestionIndex]);
-                } else if (event.key === "Escape") setUserSuggestionsOpen(false);
-              }}
-              aria-autocomplete="list"
-              aria-expanded={userSuggestionsOpen && userSuggestions.length > 0}
-              aria-controls="user-search-suggestions"
-              placeholder="Search users by name or username"
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
-            />
-            {userSuggestionsOpen && userSearchQuery.trim().length >= 2 && <div id="user-search-suggestions" role="listbox" aria-label="Matching user profiles" className="absolute left-[-1px] right-[-1px] top-full z-[100] -mt-px overflow-hidden rounded-b-xl rounded-t-none border border-t-0 border-[#BED8D4] bg-white py-1 shadow-xl">
-              {userSuggestions.length ? userSuggestions.map((user, index) => <button key={user.kerb} type="button" role="option" aria-selected={index === userSuggestionIndex} onClick={() => openHeaderUserProfile(user)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[#EAF3F2]">
-                <Avatar initials={user.name.slice(0, 1).toUpperCase()} imageUrl={user.pfp} />
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[#102A3A]">{user.name}</span><span className="block truncate text-xs text-slate-500">{user.kerb}</span></span>
-                {user.rating != null && <span className="shrink-0 text-xs text-slate-500">★ {user.rating.toFixed(1)}</span>}
-              </button>) : <p className="px-4 py-3 text-sm text-slate-500">{userSuggestionsLoading ? "Searching profiles…" : "No matching profiles."}</p>}
-            </div>}
-          </form>}
-
-          <button ref={notificationTriggerRef} onClick={() => { const nextOpen = !notificationOpen; setNotificationOpen(nextOpen); if (nextOpen) setChatOpen(false); }} className="relative grid h-10 w-10 shrink-0 place-items-center rounded-md text-slate-600 transition hover:bg-[#BED8D4]/30" aria-label="Notifications" aria-expanded={notificationOpen}>
-            <Icon name="bell" size={19} />
-            {visibleNotifications.some(item => !item.readAt) && <span className="absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-[#F7F9F9] bg-[#63D2FF]" />}
-          </button>
-          <button ref={chatTriggerRef} type="button" aria-label={chatOpen ? "Close chat" : "Open chat"} title="Messages" onClick={() => {
-            const nextOpen = !chatOpen;
-            setChatOpen(nextOpen);
-            if (nextOpen) setNotificationOpen(false);
-            setChatRequestId("");
-            setChatUnread(false);
-            const unreadMessages = notifications.filter(item => item.type === "message" && !item.readAt);
-            unreadMessages.forEach(item => { void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" }); });
-            if (unreadMessages.length) setNotifications(current => current.map(item => item.type === "message" ? { ...item, readAt: new Date().toISOString() } : item));
-          }} className="app-header-messages relative grid h-10 w-10 shrink-0 place-items-center rounded-md text-slate-600 transition hover:bg-[#BED8D4]/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#102A3A]">
-            <Icon name={chatOpen ? "x" : "chat"} size={20} />
-            {chatUnread && <span aria-label="Unread messages" className="absolute right-1 top-1 h-3 w-3 rounded-full border-2 border-[#F7F9F9] bg-red-500" />}
-          </button>
-          {!compactQuestHeader && (
-            <button onClick={() => setPostingRequest(true)} aria-label="Post a quest"
-              className="app-header-post flex shrink-0 items-center gap-1.5 rounded-lg bg-[#08679e] px-3 py-2 text-sm font-bold text-white hover:bg-[#075785]"
-            >
-              <span className="hidden min-[390px]:inline">+ Post a quest</span>
+          <nav className="product-desktop-nav" aria-label="Main navigation">
+            <button type="button" onClick={() => navigate("requests")} aria-current={page === "requests" || page === "map" ? "page" : undefined}>Explore</button>
+            <button type="button" onClick={() => navigate("my-quests")} aria-current={page === "my-quests" ? "page" : undefined}>Activity</button>
+            <button type="button" onClick={() => navigate("users")} aria-current={page === "users" && userProfileKerb !== userKerb ? "page" : undefined}>People</button>
+          </nav>
+          <div className="product-header-actions">
+            <button ref={notificationTriggerRef} type="button" className="product-icon-button" onClick={() => { setNotificationOpen(!notificationOpen); if (!notificationOpen) setChatOpen(false); }} aria-label={visibleNotifications.some(item => !item.readAt) ? "Notifications, unread updates" : "Notifications"} aria-expanded={notificationOpen}>
+              <Icon name="bell" size={21} />
+              {visibleNotifications.some(item => !item.readAt) && <span className="product-unread" />}
             </button>
-          )}
+            <button ref={chatTriggerRef} type="button" className="product-icon-button app-header-messages" aria-label={chatOpen ? "Close messages" : unreadMessages ? "Messages, unread messages" : "Messages"} onClick={() => chatOpen ? setChatOpen(false) : openMessages()}>
+              <Icon name="chat" size={21} />
+              {unreadMessages && <span className="product-unread" />}
+            </button>
+            <button type="button" className="sq-button app-header-post" onClick={() => setPostingRequest(true)}><Icon name="plus" size={19} />Post a quest</button>
+            <button type="button" className="product-icon-button product-profile" aria-label="Profile" onClick={() => navigate("users", userKerb)}><Icon name="user" size={21} /></button>
+            <button ref={menuTriggerRef} type="button" className="product-icon-button product-account" onClick={() => setMenuOpen(open => !open)} aria-expanded={menuOpen} aria-label="Open menu">
+              <Icon name="menu" size={22} />
+            </button>
+          </div>
         </div>
       </header>
       {questSubmissionNotice && <p role="status" className="fixed right-4 top-20 z-[90] max-w-sm rounded-lg border border-[#BED8D4] bg-white px-4 py-3 text-sm font-semibold text-[#102A3A] shadow-lg">{questSubmissionNotice}<button type="button" className="ml-3 text-[#08679e] underline" onClick={() => setQuestSubmissionNotice("")}>Dismiss</button></p>}
@@ -604,11 +543,12 @@ export default function App() {
             void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" });
           }
           setNotificationOpen(false);
-          if (item.requestId) navigateQuest(item.requestId);
+          if (item.requestId && item.type === "message") openMessages(item.requestId);
+          else if (item.requestId) navigateQuest(item.requestId);
         }} className={`block w-full px-1 py-5 text-left ${item.readAt ? "opacity-70" : ""}`}><span className="flex items-start gap-4"><span className="mt-1 text-[#496A9A]"><Icon name={item.type === "payment" ? "wallet" : item.type === "message" ? "chat" : "check"} size={23} /></span><span className="min-w-0 flex-1"><strong className="block text-base">{item.title}</strong><span className="mt-1 block text-sm text-slate-600">{item.message}</span><time className="mt-1 block text-sm text-slate-500">{new Date(item.createdAt).toLocaleString()}</time></span><span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${item.readAt ? "bg-transparent" : "bg-[#496A9A]"}`} /></span></button>)}</div>}
         {visibleNotifications.length > 3 && <button type="button" onClick={() => setShowAllNotifications(value => !value)} className="w-full pt-4 text-center font-bold text-[#496A9A]">{showAllNotifications ? "Show fewer notifications" : "View all notifications"}</button>}
       </section>}
-      {dropoffOpen && <DropoffPicker onClose={() => { setDropoffOpen(false); setDropoffAddress(localStorage.getItem("sidequest-default-dropoff") || "Current location"); setDropoffCoordinates(selectedDropoffCoordinates()); }} onSelectAddress={(address: SavedAddress | null) => { setDropoffAddress(address?.address ?? "Current location"); setDropoffCoordinates(address && Number.isFinite(address.lat) && Number.isFinite(address.lng) ? { lat: address.lat!, lng: address.lng! } : null); }} />}
+      {locationPurpose && <DropoffPicker purpose={locationPurpose} onClose={() => { setLocationPurpose(null); setDropoffAddress(localStorage.getItem("sidequest-default-dropoff") || "Current location"); setDropoffCoordinates(selectedDropoffCoordinates()); }} onSelectAddress={(address: SavedAddress | null) => { setDropoffAddress(address?.address ?? "Current location"); setDropoffCoordinates(address && Number.isFinite(address.lat) && Number.isFinite(address.lng) ? { lat: address.lat!, lng: address.lng! } : null); }} />}
       {feedbackOpen && <FeedbackDialog onClose={() => setFeedbackOpen(false)} />}
       <button
         onClick={() => setMenuOpen(false)}
@@ -626,34 +566,26 @@ export default function App() {
         inert={!menuOpen}
       >
         <div className="flex min-h-16 items-center px-5 pt-4">
-          <button onClick={() => { setUserProfileKerb(userKerb); setUserSearchQuery(""); navigate("users"); }} className="flex items-center gap-3 text-left">
+          <button onClick={() => navigate("users", userKerb)} className="flex items-center gap-3 text-left">
             <Avatar initials={(userName || "U").slice(0, 1).toUpperCase()} />
             <span className="ml-2"><span className="block font-bold">{userName || "Your profile"}</span><span className="text-xs font-medium text-[#2081C3]">Manage account</span></span>
           </button>
         </div>
         <div className="flex h-[calc(100%-80px)] flex-col overflow-y-auto px-4 pb-[5px] pt-5">
           {[
-            { label: "Quests", icon: "location" as const, target: "requests" as const },
+            { label: "Explore", icon: "grid" as const, target: "requests" as const },
             { label: "Map", icon: "map" as const, target: "map" as const },
-            { label: "My quests", icon: "bolt" as const, target: "my-quests" as const },
+            { label: "Activity", icon: "history" as const, target: "my-quests" as const },
             { label: "Messages", icon: "chat" as const, target: null },
-            { label: "Search users", icon: "search" as const, target: "users" as const },
+            { label: "People", icon: "user" as const, target: "users" as const },
             { label: "Settings", icon: "settings" as const, target: "settings" as const },
             ...(isAdmin ? [{ label: "Admin review", icon: "book" as const, target: "admin" as const }] : []),
           ].map((item) => (
             <button
               key={item.label}
               onClick={() => {
-                if (item.label === "Messages") {
-                  setMenuOpen(false);
-                  setNotificationOpen(false);
-                  setChatRequestId("");
-                  setChatUnread(false);
-                  setChatOpen(true);
-                  const unreadMessages = notifications.filter(notification => notification.type === "message" && !notification.readAt);
-                  unreadMessages.forEach(notification => { void apiFetch(`/api/notifications/${notification._id}/read`, { method: "PATCH" }); });
-                  if (unreadMessages.length) setNotifications(current => current.map(notification => notification.type === "message" ? { ...notification, readAt: new Date().toISOString() } : notification));
-                } else if (item.target) navigate(item.target);
+                if (item.target) navigate(item.target);
+                else openMessages();
               }}
               className={`mt-1 flex w-full items-center gap-3 rounded-md px-3 py-3 text-sm font-semibold transition ${
                 page === item.target || (item.target === "settings" && page === "wallet")
@@ -666,6 +598,9 @@ export default function App() {
               <span className="ml-auto"><Icon name="chevron" size={16} /></span>
             </button>
           ))}
+          <button type="button" onClick={() => { setMenuOpen(false); setLocationPurpose("saved"); }} className="mt-1 flex min-h-11 items-center gap-3 rounded-md px-3 py-3 text-left text-sm font-semibold hover:bg-[var(--sq-surface-soft)]">
+            <Icon name="location" size={19} /><span className="min-w-0"><span className="block">Saved locations</span><span className="block truncate text-xs text-[var(--sq-text-muted)]">{dropoffAddress}</span></span>
+          </button>
           <div className="mt-auto">
             <button type="button" onClick={() => void signOut()} disabled={signingOut} className="mt-1 w-full rounded-md px-3 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-[#BED8D4]/25 disabled:opacity-60">
               {signingOut ? "Signing out…" : "Sign out"}
@@ -680,74 +615,63 @@ export default function App() {
           </div>
         </div>
       </aside>
-      {showMobileNavigation && <nav className="mobile-bottom-nav" aria-label="Main navigation">
-        <button type="button" onClick={() => navigate("requests")} aria-current={page === "requests" ? "page" : undefined}>
-          <Icon name="grid" size={21} /><span>Explore</span>
-        </button>
-        <button type="button" onClick={() => navigate("my-quests")} aria-current={page === "my-quests" ? "page" : undefined}>
-          <Icon name="book" size={21} /><span>Quests</span>
-        </button>
-        <button type="button" className="mobile-post-action" onClick={() => setPostingRequest(true)} aria-label="Post a quest">
-          <span><Icon name="plus" size={24} /></span><span>Post</span>
-        </button>
-        <button type="button" onClick={() => {
-          setChatRequestId("");
-          setChatUnread(false);
-          setNotificationOpen(false);
-          setChatOpen(true);
-          const unreadMessages = notifications.filter(item => item.type === "message" && !item.readAt);
-          unreadMessages.forEach(item => { void apiFetch(`/api/notifications/${item._id}/read`, { method: "PATCH" }); });
-          if (unreadMessages.length) setNotifications(current => current.map(item => item.type === "message" ? { ...item, readAt: new Date().toISOString() } : item));
-        }} aria-current={chatOpen ? "page" : undefined}>
-          <span className="mobile-nav-icon"><Icon name="chat" size={21} />{chatUnread && <i aria-label="Unread messages" />}</span><span>Chat</span>
-        </button>
-        <button type="button" onClick={() => { setUserProfileKerb(userKerb); setUserSearchQuery(""); navigate("users"); }} aria-current={page === "users" && userProfileKerb === userKerb ? "page" : undefined}>
-          <Icon name="user" size={21} /><span>Profile</span>
-        </button>
-      </nav>}
         <PostRequestDialog open={postingRequest} onClose={() => setPostingRequest(false)} onPosted={(message, questId) => {
           setPostingRequest(false);
           setQuestSubmissionNotice(message);
           window.setTimeout(() => setQuestSubmissionNotice(""), 7000);
-          setQuery("");
           setRequestsVersion((version) => version + 1);
             if (questId != null) navigateQuest(questId);
         }} />
-      {page === "map" && (
-  <>
-    {requestsError && <p role="alert">{requestsError}</p>}
-
-    <ExploreTasks
-      requests={requests}
-      query={query}
-      currentKerb={userKerb}
-      selectedRequestId={selectedRequestId}
-      setSelectedRequestId={setSelectedRequestId}
-      onViewQuest={navigateQuest}
-    />
-  </>
-)}
-
-{page === "requests" && <RequestsPage requests={requests} query={query} currentLocation={dropoffCoordinates} onViewQuest={navigateQuest} />}
+      {(page === "requests" || page === "map") && <RequestsPage
+        requests={requests}
+        query={query}
+        category={category}
+        sort={questSort}
+        currentKerb={userKerb}
+        currentLocation={dropoffCoordinates}
+        loading={requestsLoading}
+        error={requestsError}
+        onSearch={setQuery}
+        onCategory={setCategory}
+        onSort={setQuestSort}
+        onChooseLocation={() => setLocationPurpose("nearby")}
+        onRetry={() => setRequestsVersion(version => version + 1)}
+        onPost={() => setPostingRequest(true)}
+        onToggleMap={() => navigate(page === "map" ? "requests" : "map")}
+        onViewQuest={navigateQuest}
+        renderMap={page === "map" ? (quests, selection) => <ExploreTasks
+          requests={quests}
+          activeRequests={activeMapQuests}
+          query={query}
+          currentKerb={userKerb}
+          selection={selection}
+        /> : undefined}
+      />}
 
 {(page === "wallet" || page === "settings") && <SettingsPage key={page} initialTab={page === "wallet" ? "payment" : undefined} onSignOut={() => void signOut()} />}
 {(page === "help" || page === "faq") && <SupportPage page={page} onNavigate={navigate} onFeedback={() => setFeedbackOpen(true)} />}
 {(page === "terms" || page === "privacy") && <LegalPage page={page} onNavigate={navigate} />}
 
-        {page === "active" && !selectedRequest && <main role={routeRequestLoading ? "status" : "alert"} className="mx-auto max-w-4xl px-5 py-16 text-center text-slate-600">{routeRequestLoading ? "Loading quest details…" : "Quest not found or no longer available."}</main>}
+        {page === "active" && !selectedRequest && <main className="mx-auto grid max-w-lg justify-items-center gap-4 px-5 py-16 text-center text-[var(--sq-text-muted)]">
+          {routeRequestLoading ? <p role="status">Loading quest details…</p> : <><p role="alert">{routeRequestError || "This quest is no longer available."}</p>
+            <div className="flex flex-wrap justify-center gap-2"><button type="button" className="sq-button sq-button--secondary" onClick={() => navigate("requests")}>Back to Explore</button>{routeRequestError && <button type="button" className="sq-button" onClick={() => setRequestsVersion(version => version + 1)}>Try again</button>}</div>
+          </>}
+        </main>}
 {page === "active" && selectedRequest && (
   <ActiveQuest
+    key={String(selectedRequest.id)}
     selectedRequest={selectedRequest}
     stage={stage}
     setStage={setStage}
     currentKerb={userKerb}
     activeAcceptedQuestCount={activeAcceptedQuestCount}
-    onBack={() => { if (window.history.state?.previousURL) window.history.back(); else navigate("map"); }}
-    onAccept={() => { void acceptSelectedQuest(); }}
+    onBack={() => { if (window.history.state?.previousURL) window.history.back(); else navigate("requests"); }}
+    onAccept={acceptSelectedQuest}
+    onViewActivity={() => navigate("my-quests")}
     onEdit={() => { setQuestToEditId(String(selectedRequest.id)); navigate("my-quests"); }}
     onDelete={() => { void deleteSelectedQuest(); }}
-    onViewUser={kerb => { setUserSearchQuery(kerb); setUserProfileKerb(kerb); navigate("users"); }}
-    onMessage={() => { setNotificationOpen(false); setChatRequestId(String(selectedRequest.id)); setChatOpen(true); }}
+    onViewUser={kerb => navigate("users", kerb)}
+    onMessage={() => openMessages(String(selectedRequest.id))}
     onComplete={() => { setRequestsVersion(version => version + 1); }}
     onQuestUpdate={quest => {
       const id = String(quest.id ?? selectedRequest.id);
@@ -761,7 +685,7 @@ export default function App() {
           : request));
       }
       setRequestsVersion(version => version + 1);
-      navigate("map");
+      navigate("my-quests");
     }}
   />
 )}
@@ -769,8 +693,25 @@ export default function App() {
 {page === "my-quests" && <MyQuestsPage refreshKey={requestsVersion} editQuestId={questToEditId} onEditOpened={() => setQuestToEditId("")} onPostQuest={() => setPostingRequest(true)} onChanged={() => setRequestsVersion(version => version + 1)} onViewQuest={navigateQuest} />}
 {page === "profile" && <ProfilePage />}
       {page === "admin" && isAdmin && <AdminPage />}
-{page === "users" && <UserLookupPage key={`${userSearchVersion}-${userProfileKerb}`} initialQuery={userSearchQuery} searchVersion={userSearchVersion} initialProfileKerb={userProfileKerb} currentKerb={userKerb} onNameChange={setUserName} />}
-      <ChatPopup request={requests.find(request => String(request.id) === chatRequestId) ?? (String(routeRequest?.id) === chatRequestId ? routeRequest ?? undefined : undefined)} currentKerb={userKerb} open={chatOpen} onClose={() => setChatOpen(false)} onUnreadChange={setChatUnread} triggerRef={chatTriggerRef} />
+      {page === "users" && <UserLookupPage key={userProfileKerb} initialQuery="" searchVersion={0} initialProfileKerb={userProfileKerb} currentKerb={userKerb} onNameChange={setUserName} onBackToPeople={() => navigate("users")} />}
+      <ChatPopup entry={chatEntry} request={page === "active" && selectedRequest && String(selectedRequest.id) === chatEntry.questId ? selectedRequest : undefined} currentKerb={userKerb} open={chatOpen} onClose={() => setChatOpen(false)} onUnreadChange={setChatUnread} triggerRef={chatTriggerRef} mobileTriggerRef={mobileChatTriggerRef} mobileNavRef={mobileNavRef} />
+      {showMobileNavigation && <nav ref={mobileNavRef} className="mobile-bottom-nav" aria-label="Main navigation">
+        <button type="button" onClick={() => navigate("map")} aria-current={!chatOpen && (page === "requests" || page === "map") ? "page" : undefined}>
+          <Icon name="grid" size={21} /><span>Explore</span>
+        </button>
+        <button type="button" onClick={() => navigate("my-quests")} aria-current={!chatOpen && page === "my-quests" ? "page" : undefined}>
+          <Icon name="history" size={21} /><span>Activity</span>
+        </button>
+        <button type="button" className="mobile-post-action" onClick={() => { setChatOpen(false); setPostingRequest(true); }} aria-label="Post a quest">
+          <span><Icon name="plus" size={24} /></span><span>Post</span>
+        </button>
+        <button ref={mobileChatTriggerRef} type="button" onClick={() => openMessages()} aria-current={chatOpen ? "page" : undefined}>
+          <span className="mobile-nav-icon"><Icon name="chat" size={21} />{unreadMessages && <i aria-label="Unread messages" />}</span><span>Messages</span>
+        </button>
+        <button type="button" onClick={() => navigate("users", userKerb)} aria-current={!chatOpen && page === "users" && userProfileKerb === userKerb ? "page" : undefined}>
+          <Icon name="user" size={21} /><span>Profile</span>
+        </button>
+      </nav>}
 
     </div>
   );

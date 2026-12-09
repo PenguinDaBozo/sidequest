@@ -12,9 +12,19 @@ import "./ChatPopup.css";
 
 type Message = { sender: string; text: string; images?: string[]; createdAt: string; own?: boolean };
 type InboxItem = { request: Request; counterpart: string; preview: string; updatedAt: string | null };
-type Props = { request?: Request; currentKerb: string; open: boolean; onClose: () => void; onUnreadChange: (unread: boolean) => void; triggerRef: RefObject<HTMLButtonElement | null> };
+type Props = {
+  request?: Request;
+  entry: { questId: string };
+  currentKerb: string;
+  open: boolean;
+  onClose: () => void;
+  onUnreadChange: (unread: boolean) => void;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  mobileTriggerRef: RefObject<HTMLButtonElement | null>;
+  mobileNavRef: RefObject<HTMLElement | null>;
+};
 
-export default function ChatPopup({ request: routedRequest, currentKerb, open, onClose, onUnreadChange, triggerRef }: Props) {
+export default function ChatPopup({ request: routedRequest, entry, currentKerb, open, onClose, onUnreadChange, triggerRef, mobileTriggerRef, mobileNavRef }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [inboxSearch, setInboxSearch] = useState("");
@@ -26,14 +36,41 @@ export default function ChatPopup({ request: routedRequest, currentKerb, open, o
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [unread, setUnread] = useState(false);
+  const [routedParticipant, setRoutedParticipant] = useState<{ kerb: string; name: string } | null>(null);
   const photoInput = useRef<HTMLInputElement>(null);
-  const chatRef = useDismissible<HTMLElement>(open, onClose, "global-popover", [triggerRef]);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  const chatRef = useDismissible<HTMLElement>(open, onClose, "global-popover", [triggerRef, mobileNavRef]);
   const request = routedRequest ?? inbox.find(item => String(item.request.id) === activeQuestId)?.request;
   const key = request ? `sidequest-chat-read-${request.id}` : "";
+  const routedKerb = routedRequest?.requester === currentKerb ? routedRequest.helper : null;
+  const displayName = routedKerb ? routedParticipant?.kerb === routedKerb ? routedParticipant.name : routedKerb : request?.poster;
+
+  useEffect(() => {
+    if (!open || !routedKerb) return;
+    const controller = new AbortController();
+    apiFetch(`/api/user-profiles/${encodeURIComponent(routedKerb)}`, { signal: controller.signal })
+      .then(async response => response.ok ? (await response.json()).name : null)
+      .then(name => { if (name && !controller.signal.aborted) setRoutedParticipant({ kerb: routedKerb, name }); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [open, routedKerb]);
+
+  useEffect(() => {
+    if (open) {
+      previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      closeButton.current?.focus();
+    } else if (wasOpen.current && (document.activeElement === document.body || chatRef.current?.contains(document.activeElement))) {
+      const target = [previousFocus.current, mobileTriggerRef.current, triggerRef.current].find(element => element?.isConnected && element.getClientRects().length);
+      target?.focus();
+    }
+    wasOpen.current = open;
+  }, [open, chatRef, mobileTriggerRef, triggerRef]);
 
   useEffect(() => { onUnreadChange(unread); }, [unread, onUnreadChange]);
 
-  useEffect(() => { if (open && !routedRequest) setActiveQuestId(""); }, [open, routedRequest?.id]);
+  useEffect(() => { if (open && !routedRequest) setActiveQuestId(entry.questId); }, [open, routedRequest, entry]);
 
   useEffect(() => {
     if (!open || routedRequest) return;
@@ -123,12 +160,12 @@ export default function ChatPopup({ request: routedRequest, currentKerb, open, o
     } finally { setUploadingImages(false); }
   }
 
-  return <section ref={chatRef} role="dialog" aria-label={request ? `Chat about ${request.title}` : "Messages"} aria-hidden={!open} className={`chat-popover ${open ? "chat-popover-open" : "chat-popover-closed"}`}>
+  return <section ref={chatRef} role="dialog" aria-label={request ? `Chat about ${request.title}` : "Messages"} inert={!open} aria-hidden={!open} className={`chat-popover ${open ? "chat-popover-open" : "chat-popover-closed"}`}>
     <header className="flex items-center gap-3 border-b border-[#BED8D4] bg-white px-4 py-3">
       {request && !routedRequest && <button type="button" aria-label="Back to messages" onClick={() => { setActiveQuestId(""); setError(""); }} className="rounded-md p-1 hover:bg-[#BED8D4]/30"><Icon name="arrow" size={18} /></button>}
-      {request && <Avatar initials={request.poster.slice(0, 1).toUpperCase()} />}
-      <div className="min-w-0 flex-1"><h2 className="truncate text-lg font-bold">{request?.poster ?? "Messages"}</h2>{request && <p className="truncate text-sm text-slate-500">{request.title}</p>}</div>
-      <button type="button" aria-label="Close chat" onClick={onClose} className="rounded-md p-2 hover:bg-[#BED8D4]/40"><Icon name="x" size={18} /></button>
+      {displayName && <Avatar initials={displayName.slice(0, 1).toUpperCase()} />}
+      <div className="min-w-0 flex-1"><h2 className="truncate text-lg font-bold">{displayName ?? "Messages"}</h2>{request && <p className="truncate text-sm text-slate-500">{request.title}</p>}</div>
+      <button ref={closeButton} type="button" aria-label="Close chat" onClick={onClose} className="product-icon-button"><Icon name="x" size={18} /></button>
     </header>
     {!request ? <div className="min-h-0 flex-1 overflow-y-auto bg-white p-4">
       <label className="mb-3 flex items-center gap-2 rounded-full border border-[#BED8D4] px-4 py-3 text-slate-500"><Icon name="search" size={18} /><span className="sr-only">Search messages</span><input value={inboxSearch} onChange={event => setInboxSearch(event.target.value)} placeholder="Search messages" className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></label>
