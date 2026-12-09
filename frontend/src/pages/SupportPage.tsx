@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-type SupportDestination = "help" | "faq" | "my-quests" | "requests";
+type SupportDestination = "help" | "faq" | "my-quests" | "map";
 
 const rewardPolicy = "Participants arrange and send the agreed reward directly, using cash or an external payment service. Busy Beaver records what each participant reports. It does not process, hold, verify, guarantee, or reverse payments.";
 const receiptInstructions = "After approving completion, the requester sends the agreed reward directly and selects “I sent the reward.” The helper selects “Confirm receipt” only after checking that the reward arrived.";
@@ -8,7 +8,7 @@ const disputeInstructions = "Open the quest from Activity and choose “Report p
 
 const steps = [
   { title: "Post a quest", text: "Choose “Post a quest” and describe the work, the location or pickup and drop-off, the timing, and the reward. Check Activity for its status. A listing may need moderation approval before it appears in Explore." },
-  { title: "Accept and track the work", text: "Browse quests in Explore or switch to Map view and review the task, reward, locations, and deadline before accepting. Busy Beaver saves the agreed terms at acceptance. Open the quest from Activity to message the other participant and update progress as you work." },
+  { title: "Accept and track the work", text: "Browse quests beside the map in Explore and review the task, reward, locations, and deadline before accepting. Busy Beaver saves the agreed terms at acceptance. Open the quest from Activity to message the other participant and update progress as you work." },
   { title: "Confirm completion", text: "For delivery quests, the helper confirms pickup to unlock the drop-off location, then confirms delivery. The requester reviews and approves completion. For other tasks, the requester uses “Mark as complete” to submit completion notes. If there is a problem, use “Report problem” from the quest." },
   { title: "Send and confirm the reward", text: receiptInstructions },
 ];
@@ -63,7 +63,7 @@ export default function SupportPage({ page, onNavigate, onFeedback }: {
             </li>)}
           </ol>
           {onFeedback && <div className="mt-5 flex flex-wrap gap-4 text-sm font-bold text-[#08679e]">
-            <button type="button" className="underline underline-offset-4" onClick={() => onNavigate("requests")}>Browse quests</button>
+            <button type="button" className="underline underline-offset-4" onClick={() => onNavigate("map")}>Browse quests</button>
           </div>}
         </section>
         <section aria-labelledby="reward-boundaries" className="rounded-2xl border border-[#BED8D4] bg-white p-5 sm:p-8">

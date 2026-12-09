@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { apiFetch } from "../api";
 import Icon, { type IconName } from "../components/Icon";
 import { categories as availableCategories, type Request } from "../data/requests";
@@ -25,8 +25,7 @@ type Props = {
   onRetry: () => void;
   onPost: () => void;
   onViewQuest: (id: string | number) => void;
-  onToggleMap: () => void;
-  renderMap?: (quests: Request[], selection: MapSelection) => ReactNode;
+  renderMap: (quests: Request[], selection: MapSelection) => ReactNode;
 };
 
 const defaultPreferences: QuestPreferences = { preferredQuestCategories: [], preferredQuestDistanceKm: null, preferredQuestCampusArea: null, questRecommendationsEnabled: true, preferredQuestSort: "recommended", distanceUnit: "miles" };
@@ -61,21 +60,69 @@ function dueText(value: string) {
   return day + ", " + timeFormat.format(due);
 }
 
-export default function RequestsPage({ requests, query, category, sort, currentKerb, currentLocation, loading, error, onSearch, onCategory, onSort, onChooseLocation, onRetry, onPost, onViewQuest, onToggleMap, renderMap }: Props) {
+export default function RequestsPage({ requests, query, category, sort, currentKerb, currentLocation, loading, error, onSearch, onCategory, onSort, onChooseLocation, onRetry, onPost, onViewQuest, renderMap }: Props) {
   const [preferences, setPreferences] = useState(defaultPreferences);
   const [preferencesUnavailable, setPreferencesUnavailable] = useState(false);
   const [areaIds, setAreaIds] = useState<string[] | null>(null);
   const [expanded, setExpanded] = useState(false);
   const resultsScroll = useRef<HTMLDivElement>(null);
+  const marketplaceElement = useRef<HTMLElement>(null);
+  const resultsPanel = useRef<HTMLElement>(null);
+  const sheetPointer = useRef<{ pointerId: number; startY: number; startHeight: number; minHeight: number; maxHeight: number; moved: boolean } | null>(null);
+  const ignoreSheetClick = useRef(false);
   const sortBy = sort ?? preferences.preferredQuestSort;
-  const mapOpen = Boolean(renderMap);
   const mobile = useMobileViewport();
-  const mobileMap = mapOpen && mobile;
+  const mobileMap = mobile;
   const hasFilters = query.trim() || category !== "All";
   const selectArea = useCallback((ids: string[] | null) => {
     setAreaIds(ids);
     if (resultsScroll.current) resultsScroll.current.scrollTop = 0;
   }, []);
+  const startSheetDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const rootHeight = marketplaceElement.current?.getBoundingClientRect().height ?? 0;
+    const panelHeight = resultsPanel.current?.getBoundingClientRect().height ?? 0;
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const minHeight = Math.max(10.5 * rem, Math.min(rootHeight * .36, 19 * rem));
+    const minMapHeight = Math.max(11 * rem, Math.min(rootHeight * .34, 16 * rem));
+    sheetPointer.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startHeight: panelHeight,
+      minHeight,
+      maxHeight: Math.max(minHeight, rootHeight - minMapHeight),
+      moved: false,
+    };
+    if (resultsPanel.current) resultsPanel.current.style.transition = "none";
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveSheetDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = sheetPointer.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    drag.moved ||= Math.abs(event.clientY - drag.startY) > 8;
+    if (drag.moved) {
+      event.preventDefault();
+      const height = Math.max(drag.minHeight, Math.min(drag.maxHeight, drag.startHeight - (event.clientY - drag.startY)));
+      if (resultsPanel.current) resultsPanel.current.style.height = `${height}px`;
+    }
+  };
+  const finishSheetDrag = (event: ReactPointerEvent<HTMLButtonElement>, canceled = false) => {
+    const drag = sheetPointer.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    sheetPointer.current = null;
+    if (!canceled && drag.moved) {
+      const deltaY = event.clientY - drag.startY;
+      ignoreSheetClick.current = true;
+      window.setTimeout(() => { ignoreSheetClick.current = false; }, 0);
+      if (Math.abs(deltaY) >= 36) setExpanded(deltaY < 0);
+    }
+    if (resultsPanel.current) {
+      resultsPanel.current.style.transition = "";
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => { if (resultsPanel.current) resultsPanel.current.style.height = ""; });
+      });
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -130,28 +177,24 @@ export default function RequestsPage({ requests, query, category, sort, currentK
     });
   }, [requests, query, category, sortBy, currentLocation, preferences]);
 
-  const areaSelected = mapOpen && areaIds !== null;
+  const areaSelected = areaIds !== null;
   const shownItems = areaSelected
     ? [...items, ...requests.filter(request => request.status === "in_progress" && request.helper === currentKerb)]
       .filter(request => areaIds.includes(String(request.id)))
     : items;
-  const map = renderMap?.(items, { ids: areaIds, onChange: selectArea });
+  const map = renderMap(items, { ids: areaIds, onChange: selectArea });
   const search = (value: string) => { selectArea(null); onSearch(value); };
   const chooseCategory = (value: string) => { selectArea(null); onCategory(value); };
-  const toggleMap = () => { selectArea(null); setExpanded(false); onToggleMap(); };
 
-  return <main className={`marketplace${mapOpen ? " marketplace--map" : ""}${mobileMap ? " marketplace--mobile-map" : ""}`} data-sheet-expanded={mobileMap && expanded || undefined}>
+  return <main ref={marketplaceElement} className={`marketplace marketplace--map${mobileMap ? " marketplace--mobile-map" : ""}`} data-sheet-expanded={mobileMap && expanded || undefined}>
     <div className="marketplace-discovery">
       <div className="marketplace-controls">
     <header className="marketplace-intro">
       <div className="marketplace-heading">
         <div>
-          <h1>Explore quests</h1>
+          <h1>Explore quests on the map</h1>
           <p>Find tasks around MIT.</p>
         </div>
-        <button type="button" onClick={toggleMap} className="marketplace-view">
-          <Icon name={mapOpen ? "list" : "map"} size={19} />{mapOpen ? "List view" : "Map view"}
-        </button>
       </div>
       <div className="marketplace-search">
         <Icon name="search" size={21} />
@@ -170,15 +213,17 @@ export default function RequestsPage({ requests, query, category, sort, currentK
       {map}
     </div>
 
-    <section className="marketplace-results" aria-labelledby="marketplace-results-title" aria-busy={loading}>
+    <section ref={resultsPanel} className="marketplace-results" aria-labelledby="marketplace-results-title" aria-busy={loading}>
       <div className="marketplace-results-header">
-      {mobileMap && <button type="button" className="marketplace-sheet-toggle" aria-controls="marketplace-results-content" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-        <Icon name="chevron" size={16} /><span>{expanded ? "Show more map" : "Expand quest list"}</span>
+      {mobileMap && <button type="button" className="marketplace-sheet-toggle" aria-controls="marketplace-results-content" aria-expanded={expanded}
+        onClick={() => { if (ignoreSheetClick.current) { ignoreSheetClick.current = false; return; } setExpanded(value => !value); }}
+        onPointerDown={startSheetDrag} onPointerMove={moveSheetDrag} onPointerUp={finishSheetDrag} onPointerCancel={event => finishSheetDrag(event, true)}>
+        <span className="marketplace-sheet-grip" aria-hidden="true" />
+        <span className="marketplace-sheet-toggle-label"><Icon name="chevron" size={16} /><span>{expanded ? "Pull down for map" : "Pull up to expand quests"}</span></span>
       </button>}
       <div className="marketplace-results-bar">
-        <h2 id="marketplace-results-title" aria-live={mapOpen ? "polite" : undefined}><span className="marketplace-results-label">{areaSelected ? "Quests at this pin" : hasFilters ? "Search results" : "Available quests"}</span>{!loading && !error && <span>{shownItems.length}</span>}</h2>
+        <h2 id="marketplace-results-title" aria-live="polite"><span className="marketplace-results-label">{areaSelected ? "Quests at this pin" : hasFilters ? "Search results" : "Available quests"}</span>{!loading && !error && <span>{shownItems.length}</span>}</h2>
         {areaSelected ? <button type="button" className="marketplace-area-reset" aria-label="Clear pin selection" onClick={() => selectArea(null)}><Icon name="x" size={16} /> Show all</button> : <div className="marketplace-sort">
-          <Icon name="settings" size={17} />
           <label htmlFor="quest-sort" className="sr-only">Sort quests</label>
           <select id="quest-sort" value={sortBy} onChange={event => onSort(event.target.value as QuestSort)}>
             {sortOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -187,7 +232,7 @@ export default function RequestsPage({ requests, query, category, sort, currentK
         </div>}
       </div>
       </div>
-      <div id="marketplace-results-content" ref={resultsScroll} className="marketplace-results-content" tabIndex={mapOpen ? 0 : undefined} role={mapOpen ? "region" : undefined} aria-label={mapOpen ? "Quest list" : undefined}>
+      <div id="marketplace-results-content" ref={resultsScroll} className="marketplace-results-content" tabIndex={0} role="region" aria-label="Quest list">
       {sortBy === "closest" && !currentLocation && <p className="marketplace-location-note">Showing newest until you <button type="button" onClick={onChooseLocation}>choose a location</button>.</p>}
       {sortBy === "recommended" && (preferencesUnavailable || !preferences.questRecommendationsEnabled) && <p className="marketplace-location-note">Showing newest quests first.</p>}
 

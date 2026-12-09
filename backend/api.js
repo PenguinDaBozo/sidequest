@@ -19,7 +19,7 @@ let env = {};
 let moderationMode;
 let production = false;
 let db;
-const CURRENT_TERMS_VERSION = "sidequest-terms-2026-12-v1";
+const CURRENT_TERMS_VERSION = "busy-beaver-community-guidelines-2026-12-v1";
 
 const app = express();
 const { requireAuthentication, isQuestParticipant, toAuthenticatedUser } = auth;
@@ -82,7 +82,7 @@ app.use("/api", (req, res, next) => {
         for (const value of [env.APP_BASE_URL, env.FRONTEND_URL, env.FRONTEND_ORIGIN]) {
             try { if (value) allowedOrigins.add(new URL(value).origin); } catch { /* Invalid configuration is ignored. */ }
         }
-        if (!production) for (const value of ["http://localhost:5174", "http://127.0.0.1:5174", "http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8787", "http://127.0.0.1:8787"]) allowedOrigins.add(value);
+        if (!production) for (const value of ["http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173", "http://localhost:5174", "http://127.0.0.1:5174", "http://[::1]:5174", "http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8787", "http://127.0.0.1:8787"]) allowedOrigins.add(value);
         const sameOrigin = `${req.protocol}://${req.get("host")}`;
         const originHeader = req.get("origin");
         let sourceOrigin = originHeader;
@@ -182,7 +182,7 @@ app.use("/api", (req, res, next) => {
         || (req.method === "POST" && req.path === "/terms/accept")
         || (req.method === "DELETE" && req.path === "/logout");
     if (req.isAuthenticated() && req.user?.termsAcceptedVersion !== CURRENT_TERMS_VERSION && !isTermsExempt) {
-        return res.status(428).json({ code: "TERMS_ACCEPTANCE_REQUIRED", msg: "Review and accept the current SideQuest Terms to continue." });
+        return res.status(428).json({ code: "TERMS_ACCEPTANCE_REQUIRED", msg: "Review and accept the current Busy Beaver Community Guidelines to continue." });
     }
     const publicRoute = (req.method === "GET" && ["/auth-status", "/admin/status"].includes(req.path))
         || (req.method === "POST" && req.path === "/internal/background-jobs")
@@ -280,11 +280,11 @@ function initializeApi(runtimeEnv = {}) {
     });
 
     app.post("/api/terms/accept", async (req, res, next) => {
-        if (!req.isAuthenticated()) return res.status(401).json({ msg: "Sign in before accepting SideQuest’s Terms." });
+        if (!req.isAuthenticated()) return res.status(401).json({ msg: "Sign in before accepting the Busy Beaver Community Guidelines." });
         if (rateLimited(req, res, "terms-acceptance", 6)) return;
-        if (req.body?.accepted !== true || req.body?.version !== CURRENT_TERMS_VERSION) return res.status(400).json({ msg: "Review and accept the current Terms before continuing." });
+        if (req.body?.accepted !== true || req.body?.version !== CURRENT_TERMS_VERSION) return res.status(400).json({ msg: "Review and accept the current Community Guidelines before continuing." });
         try {
-            if (!await db.acceptTerms(req.auth, CURRENT_TERMS_VERSION)) return res.status(404).json({ msg: "Your SideQuest account could not be found." });
+            if (!await db.acceptTerms(req.auth, CURRENT_TERMS_VERSION)) return res.status(404).json({ msg: "Your Busy Beaver account could not be found." });
             return res.json({ result: "success", version: CURRENT_TERMS_VERSION });
         } catch (error) { return next(error); }
     });

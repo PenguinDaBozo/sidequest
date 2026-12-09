@@ -155,8 +155,9 @@ export const CAMBRIDGE_CENTER: L.LatLngTuple = [42.3604, -71.0942];
 
 const STREET_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
 const SATELLITE_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const TILE_LAYER_OPTIONS = { maxZoom: 19, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 2 };
 export const MAP_TILE_URL = STREET_TILE_URL;
-export const MAP_TILE_OPTIONS = { attribution: "Tiles &copy; Esri", maxZoom: 19 };
+export const MAP_TILE_OPTIONS = { attribution: "Tiles &copy; Esri", ...TILE_LAYER_OPTIONS };
 export function attachThemeAwareMapTiles(map: L.Map) {
   let layer: L.TileLayer | null = null;
   let activeStyle = "";
@@ -173,7 +174,7 @@ export function attachThemeAwareMapTiles(map: L.Map) {
     layer?.remove();
     const satellite = appearance === "satellite";
     const attribution = satellite ? "Tiles &copy; Esri, Maxar, Earthstar Geographics" : "Tiles &copy; Esri";
-    layer = L.tileLayer(satellite ? SATELLITE_TILE_URL : STREET_TILE_URL, { attribution, maxZoom: 19 }).addTo(map);
+    layer = L.tileLayer(satellite ? SATELLITE_TILE_URL : STREET_TILE_URL, { attribution, ...TILE_LAYER_OPTIONS }).addTo(map);
     layer.getContainer()?.classList.toggle("sq-dark-map", darkTiles);
     activeStyle = style;
   };

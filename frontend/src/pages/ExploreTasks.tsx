@@ -25,7 +25,7 @@ export default function ExploreTasks({
   currentKerb,
   selection: { ids: areaIds, onChange: selectArea },
 }: Props) {
-  const [mapViewVersion, setMapViewVersion] = useState(0);
+  const [mapZoomVersion, setMapZoomVersion] = useState(0);
 
   const mapElement = useRef<HTMLDivElement>(null);
   const leafletMap = useRef<L.Map | null>(null);
@@ -49,13 +49,13 @@ export default function ExploreTasks({
       minZoom: 14,
       zoomControl: false,
       zoomSnap: 0.5,
-    }).setView(CAMBRIDGE_CENTER, campusZoom(mapElement.current.clientWidth));
+      }).setView(CAMBRIDGE_CENTER, campusZoom(mapElement.current.clientWidth));
 
     const detachThemeTiles = attachThemeAwareMapTiles(map);
     const resizeObserver = new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true }));
     resizeObserver.observe(mapElement.current);
     map.on("click", () => selectArea(null));
-    map.on("zoomend moveend", () => setMapViewVersion(version => version + 1));
+    map.on("zoomend", () => setMapZoomVersion(version => version + 1));
 
     leafletMap.current = map;
 
@@ -153,7 +153,7 @@ export default function ExploreTasks({
     return () => {
       markers.forEach((marker) => marker.remove());
     };
-  }, [visibleRequests, mapViewVersion, currentKerb, selectArea]);
+  }, [visibleRequests, mapZoomVersion, currentKerb, selectArea]);
 
   useEffect(() => {
     for (const { element, ids } of selectableMarkers.current) {
@@ -161,7 +161,7 @@ export default function ExploreTasks({
       element.setAttribute("aria-pressed", String(selected));
       element.classList.toggle("is-area-selected", selected);
     }
-  }, [areaIds, visibleRequests, mapViewVersion, currentKerb, selectArea]);
+  }, [areaIds, visibleRequests, mapZoomVersion, currentKerb, selectArea]);
 
   return (
     <section aria-label="Quest map" className="explore-layout relative isolate overflow-hidden">

@@ -108,7 +108,7 @@ body,
 }
 
 body {
-  font-family: Arial, sans-serif;
+  font-family: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif;
 }
 
 .quest-category-scroll {
@@ -527,7 +527,7 @@ button { touch-action: manipulation; }
   .mobile-bottom-nav > button[aria-current="page"] { color: var(--sq-link); }
   .mobile-bottom-nav > button:focus-visible { outline: 2px solid var(--sq-focus); outline-offset: 1px; }
   .mobile-bottom-nav .mobile-post-action { gap: .1rem; }
-  .mobile-post-action > span:first-child { display: grid; width: 48px; height: 44px; place-items: center; border-radius: 16px; background: var(--sq-brand); color: white; }
+  .mobile-post-action > span:first-child { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 50%; background: var(--sq-brand); color: white; }
   .mobile-post-action > span:last-child { color: var(--sq-text-muted); font-weight: 500; }
   .mobile-nav-icon { position: relative; display: grid; place-items: center; }
   .mobile-nav-icon i { position: absolute; top: -2px; right: -4px; width: 8px; height: 8px; border: 1px solid var(--sq-surface); border-radius: 50%; background: #dc2626; }

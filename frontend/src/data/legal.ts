@@ -1,1 +1,1 @@
-export const CURRENT_TERMS_VERSION = "sidequest-terms-2026-12-v1";
+export const CURRENT_TERMS_VERSION = "busy-beaver-community-guidelines-2026-12-v1";

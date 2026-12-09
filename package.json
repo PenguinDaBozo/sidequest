@@ -1,4 +1,8 @@
 {
+  "scripts": {
+    "pre-site": "test -x frontend/node_modules/.bin/vite || npm --prefix frontend ci",
+    "site": "npm --prefix frontend run site"
+  },
   "dependencies": {
     "react-router-dom": "^7.18.5"
   }

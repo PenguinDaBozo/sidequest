@@ -18,7 +18,6 @@ import Icon from "./components/Icon";
 import Logo from "./components/Logo";
 import Avatar from "./components/Avatar";
 import ChatPopup from "./components/ChatPopup";
-import { isMobileViewport } from "./hooks/useMobileViewport";
 import FeedbackDialog from "./components/FeedbackDialog";
 import TermsAcceptanceDialog from "./components/TermsAcceptanceDialog";
 // import { mapRequests } from "./data/requests";
@@ -28,7 +27,7 @@ import { useAuth } from "./AuthContext";
 import { broadcastAuthLogout } from "./authSession";
 import { applyStoredAppearance } from "./data/appearance";
 
-type Page = "map" | "requests" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq" | "terms" | "privacy";
+type Page = "map" | "active" | "profile" | "my-quests" | "admin" | "users" | "wallet" | "settings" | "help" | "faq" | "terms" | "privacy";
 type Coordinates = { lat: number; lng: number } | null;
 type NotificationPreferences = { notificationsQuestEnabled: boolean; notificationsMessagesEnabled: boolean; notificationsPaymentsEnabled: boolean; notificationsReviewsEnabled: boolean };
 const defaultNotificationPreferences: NotificationPreferences = { notificationsQuestEnabled: true, notificationsMessagesEnabled: true, notificationsPaymentsEnabled: true, notificationsReviewsEnabled: true };
@@ -39,7 +38,7 @@ function notificationEnabled(type: string | undefined, preferences: Notification
   if (type === "quest_moderation" || type === "delivery" || type?.includes("quest")) return preferences.notificationsQuestEnabled;
   return true;
 }
-const PAGE_NAMES = new Set<Page>(["map", "requests", "active", "profile", "my-quests", "admin", "users", "wallet", "settings", "help", "faq", "terms", "privacy"]);
+const PAGE_NAMES = new Set<Page>(["map", "active", "profile", "my-quests", "admin", "users", "wallet", "settings", "help", "faq", "terms", "privacy"]);
 
 function selectedDropoffCoordinates(): Coordinates {
   try {
@@ -62,8 +61,9 @@ function pageFromLocation(): Page {
   if (/^\/privacy\/?$/i.test(window.location.pathname)) return "privacy";
   if (/^\/quests\/[0-9a-fA-F]{24}\/?$/.test(window.location.pathname)) return "active";
   const requestedPage = new URLSearchParams(window.location.search).get("page");
+  if (requestedPage === "requests") return "map";
   if (requestedPage && PAGE_NAMES.has(requestedPage as Page)) return requestedPage as Page;
-  return /^\/app\/?$/.test(window.location.pathname) && isMobileViewport() ? "map" : "requests";
+  return "map";
 }
 
 function questIdFromLocation() {
@@ -513,7 +513,7 @@ export default function App() {
             <Logo decorative />
           </button>
           <nav className="product-desktop-nav" aria-label="Main navigation">
-            <button type="button" onClick={() => navigate("requests")} aria-current={page === "requests" || page === "map" ? "page" : undefined}>Explore</button>
+            <button type="button" onClick={() => navigate("map")} aria-current={page === "map" ? "page" : undefined}>Explore</button>
             <button type="button" onClick={() => navigate("my-quests")} aria-current={page === "my-quests" ? "page" : undefined}>Activity</button>
             <button type="button" onClick={() => navigate("users")} aria-current={page === "users" && userProfileKerb !== userKerb ? "page" : undefined}>People</button>
           </nav>
@@ -573,8 +573,7 @@ export default function App() {
         </div>
         <div className="flex h-[calc(100%-80px)] flex-col overflow-y-auto px-4 pb-[5px] pt-5">
           {[
-            { label: "Explore", icon: "grid" as const, target: "requests" as const },
-            { label: "Map", icon: "map" as const, target: "map" as const },
+            { label: "Explore", icon: "map" as const, target: "map" as const },
             { label: "Activity", icon: "history" as const, target: "my-quests" as const },
             { label: "Messages", icon: "chat" as const, target: null },
             { label: "People", icon: "user" as const, target: "users" as const },
@@ -622,7 +621,7 @@ export default function App() {
           setRequestsVersion((version) => version + 1);
             if (questId != null) navigateQuest(questId);
         }} />
-      {(page === "requests" || page === "map") && <RequestsPage
+      {page === "map" && <RequestsPage
         requests={requests}
         query={query}
         category={category}
@@ -637,15 +636,14 @@ export default function App() {
         onChooseLocation={() => setLocationPurpose("nearby")}
         onRetry={() => setRequestsVersion(version => version + 1)}
         onPost={() => setPostingRequest(true)}
-        onToggleMap={() => navigate(page === "map" ? "requests" : "map")}
         onViewQuest={navigateQuest}
-        renderMap={page === "map" ? (quests, selection) => <ExploreTasks
+        renderMap={(quests, selection) => <ExploreTasks
           requests={quests}
           activeRequests={activeMapQuests}
           query={query}
           currentKerb={userKerb}
           selection={selection}
-        /> : undefined}
+        />}
       />}
 
 {(page === "wallet" || page === "settings") && <SettingsPage key={page} initialTab={page === "wallet" ? "payment" : undefined} onSignOut={() => void signOut()} />}
@@ -654,7 +652,7 @@ export default function App() {
 
         {page === "active" && !selectedRequest && <main className="mx-auto grid max-w-lg justify-items-center gap-4 px-5 py-16 text-center text-[var(--sq-text-muted)]">
           {routeRequestLoading ? <p role="status">Loading quest details…</p> : <><p role="alert">{routeRequestError || "This quest is no longer available."}</p>
-            <div className="flex flex-wrap justify-center gap-2"><button type="button" className="sq-button sq-button--secondary" onClick={() => navigate("requests")}>Back to Explore</button>{routeRequestError && <button type="button" className="sq-button" onClick={() => setRequestsVersion(version => version + 1)}>Try again</button>}</div>
+            <div className="flex flex-wrap justify-center gap-2"><button type="button" className="sq-button sq-button--secondary" onClick={() => navigate("map")}>Back to Explore</button>{routeRequestError && <button type="button" className="sq-button" onClick={() => setRequestsVersion(version => version + 1)}>Try again</button>}</div>
           </>}
         </main>}
 {page === "active" && selectedRequest && (
@@ -665,7 +663,7 @@ export default function App() {
     setStage={setStage}
     currentKerb={userKerb}
     activeAcceptedQuestCount={activeAcceptedQuestCount}
-    onBack={() => { if (window.history.state?.previousURL) window.history.back(); else navigate("requests"); }}
+    onBack={() => { if (window.history.state?.previousURL) window.history.back(); else navigate("map"); }}
     onAccept={acceptSelectedQuest}
     onViewActivity={() => navigate("my-quests")}
     onEdit={() => { setQuestToEditId(String(selectedRequest.id)); navigate("my-quests"); }}
@@ -696,7 +694,7 @@ export default function App() {
       {page === "users" && <UserLookupPage key={userProfileKerb} initialQuery="" searchVersion={0} initialProfileKerb={userProfileKerb} currentKerb={userKerb} onNameChange={setUserName} onBackToPeople={() => navigate("users")} />}
       <ChatPopup entry={chatEntry} request={page === "active" && selectedRequest && String(selectedRequest.id) === chatEntry.questId ? selectedRequest : undefined} currentKerb={userKerb} open={chatOpen} onClose={() => setChatOpen(false)} onUnreadChange={setChatUnread} triggerRef={chatTriggerRef} mobileTriggerRef={mobileChatTriggerRef} mobileNavRef={mobileNavRef} />
       {showMobileNavigation && <nav ref={mobileNavRef} className="mobile-bottom-nav" aria-label="Main navigation">
-        <button type="button" onClick={() => navigate("map")} aria-current={!chatOpen && (page === "requests" || page === "map") ? "page" : undefined}>
+        <button type="button" onClick={() => navigate("map")} aria-current={!chatOpen && page === "map" ? "page" : undefined}>
           <Icon name="grid" size={21} /><span>Explore</span>
         </button>
         <button type="button" onClick={() => navigate("my-quests")} aria-current={!chatOpen && page === "my-quests" ? "page" : undefined}>

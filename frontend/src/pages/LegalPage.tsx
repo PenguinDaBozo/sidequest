@@ -2,21 +2,15 @@ import { useEffect, useRef } from "react";
 
 type Props = { page: "terms" | "privacy"; onNavigate?: (page: "help" | "faq") => void };
 
-export const legalDraftReviewNotice = "Draft for review. The Busy Beaver owner and appropriate legal reviewer must review this content before it is treated as final or published as binding terms.";
 
-export function TermsContent() {
+export function CommunityGuidelinesContent() {
   return <>
-    <p>These draft Terms describe how the current Busy Beaver app works. They are a starting point for review, not final legal terms.</p>
-    <section><h2>1. Eligibility and sign-in</h2><p>Busy Beaver sign-in uses MIT Touchstone through the configured identity provider. An authenticated MIT identity is required by the current app. Sign-in does not mean MIT sponsors, approves, or endorses Busy Beaver.</p></section>
-    <section><h2>2. User responsibilities</h2><p>Provide accurate quest details, locations, timing, and reward information. Review the agreement shown when accepting a quest, communicate respectfully, and use only locations you are allowed to access. Keep passwords, bank details, and other sensitive information out of quest descriptions, messages, and payment instructions.</p></section>
-    <section><h2>3. Prohibited quests and activities</h2><p>Do not post or accept quests that involve restricted or locked areas, steam tunnels, rooftops or domes, construction sites, unauthorized entry, unsafe conduct, or other activity disallowed by the app’s safety rules. Do not ask someone to enter a residence hall beyond a lobby or front desk unless they are authorized to do so.</p></section>
-    <section><h2>4. Acceptance, progress, and cancellation</h2><p>When a helper accepts an open quest, Busy Beaver records the agreed task, reward, location, and deadline. Delivery quests reveal the drop-off location only after the helper confirms pickup. Progress actions follow the stages shown in the quest. Cancellation depends on the current stage; after pickup, participants should use Report problem and coordinate a return or resolution. A requester may extend an eligible expired quest during the displayed grace period.</p></section>
-    <section><h2>5. Rewards and payment</h2><p>Participants agree on and arrange the reward directly. Busy Beaver does not process participant payments, collect or hold funds, verify transfers, or issue refunds. The requester reports that payment was sent, and the helper should confirm receipt only after checking that it arrived. A payment status in Busy Beaver is a participant report, not independent verification.</p></section>
-    <section><h2>6. Problems and reports</h2><p>Use Report problem from an active quest to raise an issue. Busy Beaver may review submitted reports through its moderation workflow. The app does not guarantee a particular outcome or resolve external payment disputes.</p></section>
-    <section><h2>7. User content</h2><p>Quest descriptions, instructions, messages, images, and reviews are provided by users. Do not submit content you are not authorized to share or content that violates the app’s safety rules. The app may moderate or remove content using its existing moderation process. The final content and licensing terms need owner and legal review.</p></section>
-    <section><h2>8. Account access</h2><p>Busy Beaver may restrict access using its existing suspension, reporting, and moderation features. The final grounds, notice, appeal, and account-termination process have not been established in this draft and require review.</p></section>
-    <section><h2>9. Privacy and location sharing</h2><p>Use only the location information needed for a quest. A delivery drop-off remains hidden from the helper until pickup is confirmed. During an active quest, the helper can choose whether to share live location with the requester; sharing is limited by the quest status. Review the Privacy Policy draft for the app’s current data flows.</p></section>
-    <section><h2>10. Platform limitations</h2><p>Busy Beaver provides tools to post quests, communicate, record progress, and report participant-stated payment status. It does not independently verify user-provided room numbers, quest completion, or external payment. Location suggestions, maps, network availability, and other external services may be incomplete or unavailable.</p></section>
+    <section><h2>1. Be honest</h2><p>Post accurate quest descriptions, locations, deadlines, and rewards. Don’t misrepresent tasks, progress, or completion.</p></section>
+    <section><h2>2. Keep quests safe</h2><p>Only post and accept safe, permitted activities. No dangerous or illegal tasks, restricted areas, or hacking allowed.</p></section>
+    <section><h2>3. Respect the community</h2><p>Treat others respectfully, honor accepted agreements, and communicate promptly when plans change. Harassment, scams, and retaliation are not welcome.</p></section>
+    <section><h2>4. Protect privacy</h2><p>Only share information necessary for a quest. Never post passwords, banking details, or other sensitive information.</p></section>
+    <section><h2>5. Handle rewards and problems responsibly</h2><p>You must handle your rewards directly with another student. Busy Beaver does not process or verify payments. Make sure you confirm receipt only after payment, and use the Report Problem if something goes wrong.</p></section>
+    <p>Busy Beaver may remove content or restrict accounts to protect the community.</p>
   </>;
 }
 
@@ -43,16 +37,16 @@ export default function LegalPage({ page, onNavigate }: Props) {
     <article className="mx-auto grid max-w-4xl gap-6">
       <nav aria-label="Legal pages" className="flex flex-wrap items-center gap-4 text-sm font-semibold text-[#08679e]">
         <a href="/" className="underline underline-offset-4">Back to Busy Beaver</a>
-        <a href="/terms" aria-current={isTerms ? "page" : undefined} className="underline underline-offset-4">Terms and Conditions</a>
+        <a href="/terms" aria-current={isTerms ? "page" : undefined} className="underline underline-offset-4">Community Guidelines</a>
         <a href="/privacy" aria-current={!isTerms ? "page" : undefined} className="underline underline-offset-4">Privacy Policy</a>
         {onNavigate && <><button type="button" onClick={() => onNavigate("help")} className="underline underline-offset-4">Help</button><button type="button" onClick={() => onNavigate("faq")} className="underline underline-offset-4">FAQ</button></>}
       </nav>
       <header className="rounded-2xl border border-[#BED8D4] bg-[#EAF3F2] p-5 sm:p-8">
-        <h1 ref={heading} tabIndex={-1} className="product-page-title support-heading">{isTerms ? "Terms and Conditions" : "Privacy Policy"}</h1>
-        <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{legalDraftReviewNotice}</p>
+        <h1 ref={heading} tabIndex={-1} className="product-page-title support-heading">{isTerms ? "Community Guidelines" : "Privacy Policy"}</h1>
+        {!isTerms && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{legalDraftReviewNotice}</p>}
       </header>
       <div className="legal-content grid gap-4 rounded-2xl border border-[#BED8D4] bg-white p-5 leading-relaxed sm:p-8">
-        {isTerms ? <TermsContent /> : <PrivacyContent />}
+        {isTerms ? <CommunityGuidelinesContent /> : <PrivacyContent />}
       </div>
     </article>
   </main>;

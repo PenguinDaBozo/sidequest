@@ -138,7 +138,7 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
         <div className="preview-width preview-footer-inner">
           <span>Busy Beaver · MIT community</span>
           <nav aria-label="Footer">
-            <a href="/terms">Terms</a>
+            <a href="/terms">Community Guidelines</a>
             <a href="/privacy">Privacy</a>
             <a href="/?page=help">Help</a>
             <a href="/?page=faq">FAQ</a>

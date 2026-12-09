@@ -16,7 +16,7 @@
   background: var(--preview-paper);
   color: var(--preview-ink);
   color-scheme: light;
-  font-family: "DM Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+  font-family: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif;
 }
 
 .preview-width { width: min(100% - 3rem, 82rem); margin-inline: auto; }
@@ -145,7 +145,7 @@ html[data-theme="dark"] .preview-brand .brand-logo { filter: none; }
   border: 2px solid var(--preview-action);
   border-radius: 999px;
   background: var(--preview-white);
-  font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  font-family: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif;
   font-size: .9rem;
   font-weight: 800;
   box-shadow: 0 2px 5px rgb(0 0 0 / 15%);

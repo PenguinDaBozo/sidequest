@@ -4,7 +4,7 @@ SideQuest is a React and TypeScript app with an Express API running on Cloudflar
 
 ## Local development
 
-Use Node.js 22.12+ in the 22.x line. From `backend/`, run `npm ci`, `npm run db:migrate:local`, and `npm run dev`. From `frontend/`, run `npm ci` and `npm run dev`; then open `http://localhost:5174`. Wrangler provides local D1 and a development-only MIT demo identity. See [DEPLOYMENT.md](DEPLOYMENT.md) for Cloudflare setup and the one-time legacy data export.
+Use Node.js 22.12+ in the 22.x line. From `backend/`, run `npm ci`, `npm run db:migrate:local`, and `npm run dev`. Start the frontend from the repository root with `npm run site`; it installs frontend dependencies on first use if needed. You can also run `npm ci` and `npm run site` from `frontend/`. Then open `http://localhost:5174`. Wrangler provides local D1 and a development-only MIT demo identity. See [DEPLOYMENT.md](DEPLOYMENT.md) for Cloudflare setup and the one-time legacy data export.
 
 ## Identity and payment boundaries
 

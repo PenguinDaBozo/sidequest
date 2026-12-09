@@ -273,7 +273,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
     onClick={event => { if (event.target === dialog.current) requestClose(); }}
     onCancel={event => { event.preventDefault(); requestClose(); }}
     className="post-request-dialog">
-    <div className="post-request-header"><div><h2 id="post-request-title">Post a quest</h2><p>Tell someone at MIT what you need.</p></div><button type="button" onClick={requestClose} disabled={busy || photoUploading} aria-label="Close post a quest" className="post-request-close"><Icon name="x" size={19} /></button></div>
+    <div className="post-request-header"><div><h2 id="post-request-title">Post a quest</h2></div><button type="button" onClick={requestClose} disabled={busy || photoUploading} aria-label="Close post a quest" className="post-request-close"><Icon name="x" size={19} /></button></div>
     <form onSubmit={submit} onChange={() => { markDirty(); setError(""); }} aria-busy={busy} className="post-request-form">
       <div className="post-request-scroll">
         <section className="post-request-section" aria-label="Quest details">
