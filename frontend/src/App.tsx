@@ -21,6 +21,7 @@ import Avatar from "./components/Avatar";
 import ChatPopup from "./components/ChatPopup";
 import FeedbackDialog from "./components/FeedbackDialog";
 import TermsAcceptanceDialog from "./components/TermsAcceptanceDialog";
+import AccountSuspensionPage from "./pages/AccountSuspensionPage";
 // import { mapRequests } from "./data/requests";
 import type { Request } from "./data/requests";
 import { deliveryFields, type DeliveryFields } from "./data/requests";
@@ -92,7 +93,7 @@ export default function App() {
   const [page, setPage] = useState<Page>(pageFromLocation);
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const { isLoggedIn, checkingSession, authIssue, termsAcceptanceRequired, setTermsAcceptanceRequired, setIsLoggedIn, setUserName, userName, userKerb } = useAuth();
+  const { isLoggedIn, checkingSession, accountSuspended, authIssue, termsAcceptanceRequired, setTermsAcceptanceRequired, setIsLoggedIn, setUserName, userName, userKerb } = useAuth();
   const [locationPurpose, setLocationPurpose] = useState<"saved" | "nearby" | null>(null);
   const [dropoffAddress, setDropoffAddress] = useState(() => localStorage.getItem("sidequest-default-dropoff") || "Current location");
   const [dropoffCoordinates, setDropoffCoordinates] = useState<Coordinates>(selectedDropoffCoordinates);
@@ -158,9 +159,9 @@ export default function App() {
     && request.helper === userKerb && (category === "All" || request.category === category)), [requests, userKerb, category]);
 
   useEffect(() => {
-    if (checkingSession || isLoggedIn || termsAcceptanceRequired || !isProtectedAppPath()) return;
+    if (checkingSession || isLoggedIn || accountSuspended || termsAcceptanceRequired || !isProtectedAppPath()) return;
     window.location.replace("/");
-  }, [checkingSession, isLoggedIn, termsAcceptanceRequired]);
+  }, [checkingSession, isLoggedIn, accountSuspended, termsAcceptanceRequired]);
 
   useEffect(() => {
     if (!isLoggedIn) { setIsAdmin(false); return; }
@@ -484,6 +485,10 @@ export default function App() {
   }
   if (checkingSession) {
     return <main className="sign-in"><div className="sign-in-brand"><Logo /></div><p className="sign-in-loading" role="status" aria-live="polite">Signing in…</p></main>;
+  }
+  if (accountSuspended) {
+    if (page === "terms" || page === "privacy") return <LegalPage page={page} />;
+    return <AccountSuspensionPage onSignOut={() => { void signOut(); }} signingOut={signingOut} />;
   }
   if (termsAcceptanceRequired) {
     return <TermsAcceptanceDialog

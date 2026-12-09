@@ -142,6 +142,29 @@ body {
   padding-inline-start: 1.25rem;
 }
 
+.guidelines-restriction-note {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  border: 1px solid var(--sq-border);
+  border-radius: 1rem;
+  padding: .75rem 1rem;
+  background: var(--sq-surface-soft);
+}
+.guidelines-restriction-note img { width: 4.5rem; height: 4.5rem; flex: 0 0 auto; border-radius: .5rem; background: #fff; object-fit: contain; }
+.guidelines-restriction-note p { margin: 0; font-weight: 700; }
+
+.account-suspension-page { display: grid; min-height: 100dvh; place-items: center; padding: 1.5rem; background: var(--sq-page); color: var(--sq-text); }
+.account-suspension-card { width: min(100%, 34rem); border: 1px solid var(--sq-border); border-radius: 1.5rem; padding: clamp(1.5rem, 5vw, 2.5rem); background: var(--sq-surface-raised); text-align: center; box-shadow: 0 12px 40px rgb(16 42 58 / 12%); }
+.account-suspension-illustration { width: min(12rem, 48vw); height: min(12rem, 48vw); margin: 0 auto 1rem; object-fit: contain; }
+.account-suspension-card h1 { margin-top: .4rem; font-size: clamp(1.75rem, 6vw, 2.25rem); font-weight: 850; line-height: 1.1; }
+.account-suspension-card p { margin-top: .85rem; color: var(--sq-text-muted); line-height: 1.55; }
+.account-suspension-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; margin-top: 1.5rem; }
+.account-suspension-actions button, .account-suspension-actions a { display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; border-radius: .75rem; padding: .65rem 1rem; font-size: .9rem; font-weight: 750; }
+.account-suspension-signout { background: var(--sq-brand); color: #fff; }
+.account-suspension-guidelines { border: 1px solid var(--sq-border); background: var(--sq-surface); color: var(--sq-text); text-decoration: none; }
+.account-suspension-contact { border: 1px solid var(--sq-border); background: var(--sq-surface); color: var(--sq-text); }
+
 html[data-theme="dark"] {
   color-scheme: dark;
   --sq-page: #101c23;

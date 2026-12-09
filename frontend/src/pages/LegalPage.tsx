@@ -10,7 +10,10 @@ export function CommunityGuidelinesContent() {
     <section><h2>3. Respect the community</h2><p>Treat others respectfully, honor accepted agreements, and communicate promptly when plans change. Harassment, scams, and retaliation are not welcome.</p></section>
     <section><h2>4. Protect privacy</h2><p>Only share information necessary for a quest. Never post passwords, banking details, or other sensitive information.</p></section>
     <section><h2>5. Handle rewards and problems responsibly</h2><p>You must handle your rewards directly with another student. Busy Beaver does not process or verify payments. Make sure you confirm receipt only after payment, and use the Report Problem if something goes wrong.</p></section>
-    <p>Busy Beaver may remove content or restrict accounts to protect the community.</p>
+    <aside className="guidelines-restriction-note" aria-label="Community enforcement">
+      <img src="/busy-beaver-caged.png" alt="" aria-hidden="true" />
+      <p>Busy Beaver may remove content or suspend accounts to protect the community.</p>
+    </aside>
   </>;
 }
 

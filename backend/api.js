@@ -269,14 +269,19 @@ function initializeApi(runtimeEnv = {}) {
     apiReadyPromise = (async () => {
     await db.connect();
 
-    app.get("/api/auth-status", (req, res) => {
-        res.json({
-            isLoggedIn: req.isAuthenticated(),
-            name: req.user?.name ?? "",
-            kerb: req.user?.kerb ?? "",
-            termsAcceptedVersion: req.user?.termsAcceptedVersion ?? null,
-            identityVerificationStatus: req.auth?.identityVerificationStatus ?? "unverified",
-        });
+    app.get("/api/auth-status", async (req, res, next) => {
+        try {
+            const isLoggedIn = req.isAuthenticated();
+            const accountSuspended = isLoggedIn ? await db.userIsSuspended(req.auth) : false;
+            return res.json({
+                isLoggedIn,
+                accountSuspended,
+                name: req.user?.name ?? "",
+                kerb: req.user?.kerb ?? "",
+                termsAcceptedVersion: req.user?.termsAcceptedVersion ?? null,
+                identityVerificationStatus: req.auth?.identityVerificationStatus ?? "unverified",
+            });
+        } catch (error) { return next(error); }
     });
 
     app.post("/api/terms/accept", async (req, res, next) => {
