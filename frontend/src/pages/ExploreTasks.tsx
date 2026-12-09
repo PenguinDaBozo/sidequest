@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import Icon from "../components/Icon";
+import type { GeocodedAddress } from "../components/AddressLookup";
 import { isMobileViewport } from "../hooks/useMobileViewport";
+import { lookupMITMapLocation } from "../data/mitCampusLocationLookup";
 import { CAMBRIDGE_CENTER, attachThemeAwareMapTiles } from "../data/requests";
 import type { Request } from "../data/requests";
 import "./ExploreTasks.css";
@@ -16,6 +18,7 @@ type Props = {
   query: string;
   currentKerb: string;
   selection: MapSelection;
+  onPostAtLocation: (location: GeocodedAddress) => void;
 };
 
 export default function ExploreTasks({
@@ -24,12 +27,17 @@ export default function ExploreTasks({
   query,
   currentKerb,
   selection: { ids: areaIds, onChange: selectArea },
+  onPostAtLocation,
 }: Props) {
   const [mapZoomVersion, setMapZoomVersion] = useState(0);
+  const [selectedMapLocation, setSelectedMapLocation] = useState<GeocodedAddress | null>(null);
 
   const mapElement = useRef<HTMLDivElement>(null);
   const leafletMap = useRef<L.Map | null>(null);
   const selectableMarkers = useRef<{ element: HTMLElement; ids: string[] }[]>([]);
+  const selectedLocationMarker = useRef<L.Marker | null>(null);
+  const selectAreaRef = useRef(selectArea);
+  useEffect(() => { selectAreaRef.current = selectArea; }, [selectArea]);
 
   const visibleRequests = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -54,7 +62,25 @@ export default function ExploreTasks({
     const detachThemeTiles = attachThemeAwareMapTiles(map);
     const resizeObserver = new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true }));
     resizeObserver.observe(mapElement.current);
-    map.on("click", () => selectArea(null));
+    const selectMapLocation = (event: L.LeafletMouseEvent) => {
+      selectAreaRef.current(null);
+      const { lat, lng } = event.latlng;
+      setSelectedMapLocation(lookupMITMapLocation(lat, lng));
+
+      selectedLocationMarker.current?.remove();
+      const pin = document.createElement("span");
+      pin.className = "map-selected-pin";
+      pin.setAttribute("aria-hidden", "true");
+      selectedLocationMarker.current = L.marker(event.latlng, {
+        title: "Selected quest location",
+        alt: "Selected quest location",
+        keyboard: false,
+        bubblingMouseEvents: false,
+        zIndexOffset: 2000,
+        icon: L.divIcon({ className: "map-selected-pin-icon", html: pin, iconSize: [30, 32], iconAnchor: [15, 31] }),
+      }).addTo(map);
+    };
+    map.on("click", selectMapLocation);
     map.on("zoomend", () => setMapZoomVersion(version => version + 1));
 
     leafletMap.current = map;
@@ -62,11 +88,20 @@ export default function ExploreTasks({
     return () => {
       resizeObserver.disconnect();
       detachThemeTiles();
+      map.off("click", selectMapLocation);
+      selectedLocationMarker.current?.remove();
+      selectedLocationMarker.current = null;
       map.stop();
       map.remove();
       leafletMap.current = null;
     };
-  }, [selectArea]);
+  }, []);
+
+  function clearSelectedMapLocation() {
+    selectedLocationMarker.current?.remove();
+    selectedLocationMarker.current = null;
+    setSelectedMapLocation(null);
+  }
 
   // Refresh markers when the requests or selection change.
   useEffect(() => {
@@ -199,6 +234,22 @@ export default function ExploreTasks({
           </button>
         </div>
       </div>
+
+      {selectedMapLocation && <aside className="map-selected-location-card" aria-label="Selected map location">
+        <div className="map-selected-location-row">
+          <Icon name="location" size={19} />
+          <div className="map-selected-location-copy" aria-live="polite">
+            <strong>{selectedMapLocation.displayLabel || selectedMapLocation.buildingName || "Map point"}</strong>
+            <span>{selectedMapLocation.subtitle || selectedMapLocation.address}</span>
+          </div>
+          <button type="button" className="map-selected-location-close" onClick={clearSelectedMapLocation} aria-label="Clear selected location">
+            <Icon name="x" size={17} />
+          </button>
+        </div>
+        <button type="button" className="sq-button map-selected-location-post" onClick={() => onPostAtLocation(selectedMapLocation)}>
+          Post a quest here
+        </button>
+      </aside>}
 
     </section>
   );

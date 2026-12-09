@@ -2,6 +2,7 @@ import { apiFetch } from "./api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import useDismissible from "./hooks/useDismissible";
 import DropoffPicker, { type SavedAddress } from "./components/DropoffPicker";
+import type { GeocodedAddress } from "./components/AddressLookup";
 import ExploreTasks from "./pages/ExploreTasks";
 import ActiveQuest from "./pages/ActiveQuest";
 import ProfilePage from "./pages/ProfilePage";
@@ -97,6 +98,7 @@ export default function App() {
   const [dropoffCoordinates, setDropoffCoordinates] = useState<Coordinates>(selectedDropoffCoordinates);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [postingRequest, setPostingRequest] = useState(false);
+  const [mapPostLocation, setMapPostLocation] = useState<GeocodedAddress | null>(null);
   const [questSubmissionNotice, setQuestSubmissionNotice] = useState("");
   const [requestsVersion, setRequestsVersion] = useState(0);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -614,8 +616,9 @@ export default function App() {
           </div>
         </div>
       </aside>
-        <PostRequestDialog open={postingRequest} onClose={() => setPostingRequest(false)} onPosted={(message, questId) => {
+        <PostRequestDialog open={postingRequest} initialPickup={mapPostLocation} onClose={() => { setPostingRequest(false); setMapPostLocation(null); }} onPosted={(message, questId) => {
           setPostingRequest(false);
+          setMapPostLocation(null);
           setQuestSubmissionNotice(message);
           window.setTimeout(() => setQuestSubmissionNotice(""), 7000);
           setRequestsVersion((version) => version + 1);
@@ -643,6 +646,7 @@ export default function App() {
           query={query}
           currentKerb={userKerb}
           selection={selection}
+          onPostAtLocation={location => { setMapPostLocation(location); setPostingRequest(true); }}
         />}
       />}
 

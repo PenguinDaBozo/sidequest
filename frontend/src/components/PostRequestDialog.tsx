@@ -8,7 +8,7 @@ import { inputSchemas, MAX_REWARD_CENTS } from "../data/validation";
 import { uploadImage, type UploadedImage } from "../data/imageUpload";
 import "./PostRequestDialog.css";
 
-type Props = { open: boolean; onClose: () => void; onPosted: (message: string, questId?: string | number) => void };
+type Props = { open: boolean; onClose: () => void; onPosted: (message: string, questId?: string | number) => void; initialPickup?: GeocodedAddress | null };
 type DeadlinePreset = "1 hour" | "3 hours" | "Today" | "24 hours" | "Custom";
 type QuestPhoto = UploadedImage & { name: string };
 type PaymentProfile = { preferredPaymentMethod?: string };
@@ -43,7 +43,7 @@ function toGeocodedAddress(value: Record<string, unknown>): GeocodedAddress | nu
 }
 function dueLabel(date: Date) { return `Due ${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; }
 
-export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
+export default function PostRequestDialog({ open, onClose, onPosted, initialPickup = null }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const photoPreviewRef = useRef<HTMLDivElement>(null);
@@ -112,6 +112,13 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    setPickup(initialPickup);
+    setPickupRoom(initialPickup?.roomNumber ?? "");
+    setPickupInstructions(initialPickup?.additionalInstructions ?? "");
+    setPickupSuggestions([]);
+  }, [open, initialPickup]);
   useEffect(() => {
     const controller = new AbortController();
     apiFetch("/api/profile", { signal: controller.signal }).then(response => response.ok ? response.json() : null)
@@ -287,7 +294,7 @@ export default function PostRequestDialog({ open, onClose, onPosted }: Props) {
           </div>
           <div className="post-request-category-location">
             <label className="post-request-group"><span className="post-request-label">Category</span><select id="quest-category" name="category" value={category} onChange={event => setCategory(event.target.value)} required className={inputClass}><option value="" disabled>Choose a category</option>{categoryOptions.map(option => <option key={option}>{option}</option>)}</select></label>
-            <AddressLookup id="request-pickup" label={locationCaption} placeholder="MIT building or address" initialSuggestions={pickupSuggestions} onSelect={address => { setPickup(address); if (address?.roomNumber) setPickupRoom(address.roomNumber); setPickupInstructions(address?.additionalInstructions ?? ""); }} onUseTypedAddress={value => void resolveTypedAddress(value, "pickup")} />
+            <AddressLookup key={`${open ? "open" : "closed"}:${initialPickup ? `${initialPickup.lat},${initialPickup.lng}` : "empty"}`} id="request-pickup" label={locationCaption} placeholder="MIT building or address" initialAddress={initialPickup} initialSuggestions={pickupSuggestions} onSelect={address => { setPickup(address); if (address?.roomNumber) setPickupRoom(address.roomNumber); setPickupInstructions(address?.additionalInstructions ?? ""); }} onUseTypedAddress={value => void resolveTypedAddress(value, "pickup")} />
           </div>
           {pickup && <div className="post-request-location-summary"><Icon name="location" size={17} /><div><strong>{pickupSummary}</strong>{pickupRoom && <span> · Room {pickupRoom}</span>}<p>{pickup.buildingId ? `${pickup.buildingId} · ` : ""}{pickup.streetAddress || pickup.subtitle || pickup.address}</p></div></div>}
           {category === "Delivery" && <label className="post-request-secondary-toggle"><input type="checkbox" checked={sameLocation} onChange={event => setSameLocation(event.target.checked)} />Use the same pickup and drop-off location</label>}
