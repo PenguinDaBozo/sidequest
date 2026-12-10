@@ -74,9 +74,11 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
             <button type="button" onClick={() => promptSignIn("activity")}>Activity</button>
             <button type="button" onClick={() => promptSignIn("people")}>People</button>
           </nav>
-          <a className="preview-primary" href={authStartUrl} onClick={startSignIn} aria-disabled={starting || undefined}>
-            <Icon name="user" size={19} /> {starting ? "Signing in…" : "Log in"}
-          </a>
+          <div className="product-header-actions">
+            <a className="preview-primary" href={authStartUrl} onClick={startSignIn} aria-disabled={starting || undefined}>
+              <Icon name="user" size={19} /> {starting ? "Signing in…" : "Log in"}
+            </a>
+          </div>
         </div>
       </header>
       <main className="preview-width preview-main">
