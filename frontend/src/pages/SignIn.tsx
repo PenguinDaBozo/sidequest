@@ -136,7 +136,7 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
       </main>
       <footer className="preview-footer">
         <div className="preview-width preview-footer-inner">
-          <span>Busy Beaver · MIT community</span>
+          <img className="preview-mit-lockup" src="/mit-lockup.svg" alt="Massachusetts Institute of Technology" width="3330" height="260" />
           <nav aria-label="Footer">
             <a href="/terms">Community Guidelines</a>
             <a href="/privacy">Privacy</a>

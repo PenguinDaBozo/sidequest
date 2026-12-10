@@ -206,6 +206,8 @@ html[data-theme="dark"] .preview-brand .brand-logo { filter: none; }
 .preview-footer-inner { min-height: 3.65rem; justify-content: space-between; font-size: .81rem; font-weight: 600; }
 .preview-footer a { display: inline-flex; min-height: 44px; align-items: center; color: inherit; }
 .preview-footer a:hover { text-decoration: underline; text-underline-offset: .2em; }
+.preview-mit-lockup { display: block; width: min(100%, 16rem); height: auto; }
+html[data-theme="dark"] .preview-mit-lockup { filter: invert(1); }
 
 .preview-dialog {
   position: fixed;
