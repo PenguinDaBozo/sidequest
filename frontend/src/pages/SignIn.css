@@ -313,7 +313,7 @@ html[data-theme="dark"] .preview-mit-lockup { filter: invert(1); }
   .preview-map-area .preview-map-tools { bottom: 4.2rem; }
 }
 
-.preview-page--locked { min-height: calc(100svh - 4rem); }
+.preview-page--locked { min-height: calc(100svh - var(--site-footer-space)); }
 .preview-page--locked .leaflet-tile-pane { filter: none !important; }
 .preview-locked-map { display: grid; }
 .preview-map-login { position: absolute; z-index: 1; inset: 0; border-radius: 14px; }

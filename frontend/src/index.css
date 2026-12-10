@@ -508,8 +508,9 @@ button { touch-action: manipulation; }
 .mobile-bottom-nav { display: none; }
 
 @media (max-width: 767px) {
+  html { --mobile-nav-height: calc(68px + env(safe-area-inset-bottom)); }
+
   .app-shell--mobile-nav {
-    --mobile-nav-height: calc(68px + env(safe-area-inset-bottom));
     padding-bottom: var(--mobile-nav-height);
   }
 
