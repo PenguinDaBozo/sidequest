@@ -518,7 +518,7 @@ html[data-theme="dark"] .marketplace-search input { background: transparent; }
   display: grid;
   width: 100%;
   max-width: 1480px;
-  height: max(26rem, calc(100dvh - 64px));
+  height: max(26rem, calc(100dvh - 64px - 2rem));
   grid-template-columns: minmax(0, 1fr) clamp(19rem, 35%, 26rem);
   grid-template-rows: minmax(0, 1fr);
   gap: .85rem;
@@ -574,8 +574,10 @@ html[data-theme="dark"] .marketplace-search input { background: transparent; }
 .marketplace--map .marketplace-results-content { display: flex; flex-direction: column; gap: 1rem; }
 .marketplace--map .marketplace-results-content > * { flex-shrink: 0; }
 .marketplace-credit {
-  flex: 0 0 auto;
-  padding: .45rem .8rem .6rem;
+  max-width: 1480px;
+  min-height: 2rem;
+  margin-inline: auto;
+  padding: .25rem 1rem .5rem;
   color: var(--sq-text-muted);
   font-size: .75rem;
   text-align: end;
@@ -607,7 +609,7 @@ html[data-theme="dark"] .marketplace-search input { background: transparent; }
 @media (max-width: 767px) {
   .marketplace--mobile-map {
     display: flex;
-    height: calc(100dvh - 56px - var(--mobile-nav-height, 68px));
+    height: calc(100dvh - 56px - var(--mobile-nav-height, 68px) - 2rem);
     flex-direction: column;
     padding: 0;
   }

@@ -260,7 +260,7 @@ export default function RequestsPage({ requests, query, category, sort, currentK
   const search = (value: string) => { selectArea(null); onSearch(value); };
   const chooseCategory = (value: string) => { selectArea(null); onCategory(value); };
 
-  return <main ref={marketplaceElement} className={`marketplace marketplace--map${mobileMap ? " marketplace--mobile-map" : ""}`} data-sheet-expanded={mobileMap && expanded || undefined}>
+  return <><main ref={marketplaceElement} className={`marketplace marketplace--map${mobileMap ? " marketplace--mobile-map" : ""}`} data-sheet-expanded={mobileMap && expanded || undefined}>
     <div className="marketplace-discovery">
       <div className="marketplace-controls">
     <header className="marketplace-intro">
@@ -389,7 +389,7 @@ export default function RequestsPage({ requests, query, category, sort, currentK
         {!availabilityOpen && availabilityLoaded && availableHelpers.length === 0 && <p className="helpers-first-online">Be the first to let campus know you’re ready to help.</p>}
       </section>
       </div>
-      <footer className="marketplace-credit">Made by AppDev@MIT</footer>
     </section>
-  </main>;
+  </main>
+  <footer className="marketplace-credit">Made by AppDev@MIT</footer></>;
 }
