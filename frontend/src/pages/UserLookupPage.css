@@ -1,4 +1,5 @@
 .people-discovery-page { background: var(--sq-page); color: var(--sq-text); }
+.people-discovery-page .product-page-title { margin-block-end: 2px; }
 .people-discovery-page .people-search-field { background: var(--sq-surface); border-color: var(--sq-border); color: var(--sq-text); box-shadow: none; }
 .people-discovery-page .people-search-field:focus-within { border-color: var(--sq-focus); --tw-ring-color: var(--sq-focus); }
 .people-discovery-page .people-result-row { color: var(--sq-text); }

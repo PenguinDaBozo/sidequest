@@ -289,7 +289,7 @@ export default function UserLookupPage({ initialQuery, searchVersion, initialPro
   const hasQuery = lookupQuery.trim().length > 0;
   const queryReady = lookupQuery.trim().length >= 2;
   return <main className="people-discovery-page min-h-[calc(100dvh-64px)] px-5 py-7 sm:px-8"><section className="mx-auto max-w-[680px]">
-    <h1 className="product-page-title mb-4">People</h1>
+    <h1 className="product-page-title">People</h1>
     <div ref={searchAreaRef} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchFocused(false); }}>
       <div className="people-search-field flex h-12 items-center gap-3 rounded-xl border border-transparent px-4 transition focus-within:border-[#2081C3] focus-within:ring-2 focus-within:ring-[#2081C3]/15">
         <Icon name="search" size={19} /><label htmlFor="people-search" className="sr-only">Search by name or username</label>
