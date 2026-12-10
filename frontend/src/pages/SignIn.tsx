@@ -7,10 +7,11 @@ import { previewCategories, previewCategoryIcons, previewQuests, type PreviewCat
 import "./SignIn.css";
 
 const authStartUrl = import.meta.env.DEV ? "/api/auth-redirect" : "/auth/start";
-type PreviewAction = "post" | "accept" | "message";
+type PreviewAction = "activity" | "people" | "accept" | "message";
 
 const signInPrompts: Record<PreviewAction, { title: string; copy: string }> = {
-  post: { title: "Sign in to post a quest", copy: "Tell the MIT community what you need help with, where, and when." },
+  activity: { title: "Log in to see your activity", copy: "Keep track of the quests you post and accept." },
+  people: { title: "Log in to see people", copy: "Meet other MIT community members and see who’s available to help." },
   accept: { title: "Sign in to accept a quest", copy: "Browse real quests on the campus map and choose one you can help with." },
   message: { title: "Sign in to send a message", copy: "Coordinate the details of a real quest with another MIT community member." },
 };
@@ -18,15 +19,19 @@ const signInPrompts: Record<PreviewAction, { title: string; copy: string }> = {
 export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
   const [category, setCategory] = useState<PreviewCategory | "All">("All");
   const [selectedQuest, setSelectedQuest] = useState(previewQuests[0]);
-  const [action, setAction] = useState<PreviewAction>("post");
+  const [action, setAction] = useState<PreviewAction>("activity");
+  const [query, setQuery] = useState("");
   const [starting, setStarting] = useState(false);
   const authNavigationStarted = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const selectedRow = useRef<HTMLButtonElement>(null);
 
   const visibleQuests = useMemo(
-    () => category === "All" ? previewQuests : previewQuests.filter(quest => quest.category === category),
-    [category],
+    () => previewQuests.filter(quest =>
+      (category === "All" || quest.category === category) &&
+      `${quest.title} ${quest.location}`.toLowerCase().includes(query.trim().toLowerCase())
+    ),
+    [category, query],
   );
   const selected = visibleQuests.find(quest => quest.id === selectedQuest.id) ?? visibleQuests[0];
   const chooseQuest = useCallback((quest: PreviewQuest) => setSelectedQuest(quest), []);
@@ -61,31 +66,30 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
 
   return (
     <div className="preview-page">
-      <header className="preview-header">
-        <div className="preview-width preview-header-inner">
-          <a className="preview-brand" href="/" aria-label="Busy Beaver home"><Logo decorative /></a>
-          <a className="preview-sign-in" href={authStartUrl} onClick={startSignIn} aria-disabled={starting || undefined}>
-            {starting ? "Signing in…" : "Sign in with MIT"} <Icon name="chevron" size={16} />
+      <header className="product-header">
+        <div className="product-header-inner">
+          <a className="product-wordmark preview-brand" href="/" aria-label="Busy Beaver home"><Logo decorative /></a>
+          <nav className="product-desktop-nav" aria-label="Main navigation">
+            <button type="button" aria-current="page" onClick={() => { setCategory("All"); setQuery(""); }}>Explore</button>
+            <button type="button" onClick={() => promptSignIn("activity")}>Activity</button>
+            <button type="button" onClick={() => promptSignIn("people")}>People</button>
+          </nav>
+          <a className="preview-primary" href={authStartUrl} onClick={startSignIn} aria-disabled={starting || undefined}>
+            <Icon name="user" size={19} /> {starting ? "Signing in…" : "Log in"}
           </a>
         </div>
       </header>
       <main className="preview-width preview-main">
-        <section className="preview-intro" aria-labelledby="preview-title">
-          <div>
-            <h1 id="preview-title">A hand around <em>campus.</em></h1>
-            <p>Get help from someone at MIT, or earn a little by helping out.</p>
-          </div>
-          <button className="preview-primary preview-post" type="button" onClick={() => promptSignIn("post")}>
-            <Icon name="plus" size={20} /> Post a quest
-          </button>
-        </section>
+        <h1 className="sr-only">Explore quests on the map</h1>
         {authIssue && <p className="preview-auth-error" role="alert">{authIssue}</p>}
-        <section className="preview-explorer" aria-labelledby="preview-examples">
-          <div className="preview-toolbar">
-            <div className="preview-heading">
-              <h2 id="preview-examples">Explore quests</h2>
-              <p>Example quests · Sign in to see live posts</p>
-            </div>
+        <div className="preview-workspace">
+          <div className="preview-map-area">
+            <PreviewMap quests={visibleQuests} selected={selected} onSelect={chooseQuest} onViewDetails={viewSelectedQuest} />
+            <div className="preview-map-filters">
+            <label className="preview-search">
+              <Icon name="search" size={20} />
+              <input type="search" aria-label="Search example quests or buildings" placeholder="Search quests or buildings" value={query} onChange={event => setQuery(event.target.value)} />
+            </label>
             <div className="preview-filters" role="group" aria-label="Filter example quests by category">
               <button type="button" aria-pressed={category === "All"} onClick={() => setCategory("All")}>All quests</button>
               {previewCategories.map(item => (
@@ -94,17 +98,18 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
                 </button>
               ))}
             </div>
+            </div>
           </div>
-          <div className="preview-workspace">
-            <PreviewMap quests={visibleQuests} selected={selected} onSelect={chooseQuest} onViewDetails={viewSelectedQuest} />
             <section className="preview-quests" aria-labelledby="preview-list-title">
               <div className="preview-list-header">
-                <h3 id="preview-list-title">Nearby examples</h3>
+                <h2 id="preview-list-title">Available quests</h2>
                 <span aria-live="polite">{visibleQuests.length} {visibleQuests.length === 1 ? "quest" : "quests"}</span>
               </div>
+              <p className="preview-example-note">Example quests · Log in to see live posts</p>
+              {!visibleQuests.length && <p role="status" className="preview-example-note">No example quests match your search.</p>}
               <ul>
                 {visibleQuests.map(quest => {
-                  const active = quest.id === selected.id;
+                  const active = quest.id === selected?.id;
                   return (
                     <li key={quest.id} className={active ? "is-selected" : undefined}>
                       <button
@@ -131,8 +136,7 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
                 })}
               </ul>
             </section>
-          </div>
-        </section>
+        </div>
       </main>
       <footer className="preview-footer">
         <div className="preview-width preview-footer-inner">
@@ -148,7 +152,7 @@ export default function SignIn({ authIssue = "" }: { authIssue?: string }) {
       <dialog ref={dialog} className="preview-dialog" aria-labelledby="preview-dialog-title" aria-describedby="preview-dialog-copy">
         <form method="dialog">
           <button className="preview-close" aria-label="Close sign-in prompt" type="submit"><Icon name="x" size={21} /></button>
-          <span className="preview-dialog-icon"><Icon name={action === "post" ? "plus" : action === "message" ? "chat" : "check"} size={24} /></span>
+          <span className="preview-dialog-icon"><Icon name={action === "message" ? "chat" : "user"} size={24} /></span>
           <h2 id="preview-dialog-title">{signInPrompts[action].title}</h2>
           <p id="preview-dialog-copy">{signInPrompts[action].copy}</p>
           <a className="preview-primary preview-continue" href={authStartUrl} onClick={startSignIn} aria-disabled={starting || undefined}>

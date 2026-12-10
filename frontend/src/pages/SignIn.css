@@ -272,3 +272,43 @@ html[data-theme="dark"] .preview-mit-lockup { filter: invert(1); }
   .preview-filters button { padding-inline: .48rem; font-size: .76rem; }
   .preview-filters svg { display: none; }
 }
+
+.preview-main { width: min(100% - 2rem, 1448px); padding-block: .85rem; }
+.preview-workspace {
+  grid-template-columns: minmax(0, 1fr) clamp(19rem, 35%, 26rem);
+  gap: .85rem;
+  border: 0;
+  background: transparent;
+  min-height: max(32rem, calc(100svh - 8rem));
+}
+.preview-map-area { position: relative; min-width: 0; display: grid; }
+.preview-map-area .preview-map { border: 1px solid var(--preview-line); border-radius: 14px; }
+.preview-map-filters { position: absolute; z-index: 1; inset: .7rem .8rem auto; pointer-events: none; }
+.preview-map-filters > * { pointer-events: auto; }
+.preview-search {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  width: min(100%, 36rem);
+  min-height: 46px;
+  padding-inline: .8rem;
+  border: 1px solid var(--preview-line);
+  border-radius: 10px;
+  background: var(--preview-white);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 14%);
+}
+.preview-search svg { flex: none; color: var(--preview-action); }
+.preview-search input { width: 100%; min-width: 0; background: transparent; color: inherit; }
+.preview-map-filters .preview-filters { margin-top: .5rem; }
+.preview-map-filters .preview-filters button { box-shadow: 0 2px 6px rgb(0 0 0 / 12%); }
+.preview-map-area .preview-map-tools { top: auto; bottom: 1.5rem; }
+.preview-workspace .preview-quests { border: 1px solid var(--preview-line); border-radius: 14px; background: var(--preview-white); }
+.preview-list-header h2 { font-size: 1.1rem; font-weight: 800; }
+.preview-example-note { margin-block: .2rem .65rem; font-size: .82rem; color: var(--preview-muted); }
+@media (max-width: 760px) {
+  .preview-main { width: min(100% - 1rem, 1448px); padding-block: .5rem; }
+  .preview-workspace { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: .5rem; }
+  .preview-map-area .preview-map { min-height: clamp(20rem, 54svh, 29rem); }
+  .preview-map-filters .preview-filters { flex-wrap: nowrap; overflow-x: auto; padding: .15rem .1rem .4rem; }
+  .preview-map-area .preview-map-tools { bottom: 4.2rem; }
+}

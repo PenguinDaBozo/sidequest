@@ -12,7 +12,7 @@ function centerOnCampus(map: L.Map) {
 
 type Props = {
   quests: PreviewQuest[];
-  selected: PreviewQuest;
+  selected?: PreviewQuest;
   onSelect: (quest: PreviewQuest) => void;
   onViewDetails: () => void;
 };
@@ -99,13 +99,13 @@ export default function PreviewMap({ quests, selected, onSelect, onViewDetails }
     const instance = map.current;
     if (!instance) return;
     markers.current.forEach((marker, id) => {
-      const active = id === selected.id;
+      const active = id === selected?.id;
       marker.setZIndexOffset(active ? 500 : 0);
       const control = marker.getElement();
       control?.classList.toggle("is-selected", active);
       control?.setAttribute("aria-pressed", String(active));
     });
-    if (!instance.getBounds().pad(-0.1).contains(selected.point)) {
+    if (selected && !instance.getBounds().pad(-0.1).contains(selected.point)) {
       instance.panTo(selected.point, { animate: false });
     }
   }, [selected, quests, onSelect]);
@@ -113,7 +113,6 @@ export default function PreviewMap({ quests, selected, onSelect, onViewDetails }
   return (
     <div className="preview-map">
       <div className="preview-map-canvas" ref={canvas} aria-label="Interactive MIT campus map" role="region" />
-      <div className="preview-map-label"><Icon name="location" size={17} /> MIT campus</div>
       <div className="preview-map-tools" role="group" aria-label="Map controls">
         <div className="preview-map-zoom">
           <button type="button" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}><Icon name="plus" size={20} /></button>
@@ -122,9 +121,9 @@ export default function PreviewMap({ quests, selected, onSelect, onViewDetails }
         <button type="button" aria-label="Reset map to campus" onClick={() => { if (map.current) centerOnCampus(map.current); }}><Icon name="location" size={19} /></button>
       </div>
       {tilesUnavailable && <p className="preview-map-fallback" role="status">Map imagery unavailable. You can still browse example quests.</p>}
-      <button className="preview-map-selection" type="button" onClick={onViewDetails} aria-label={`View details: ${selected.title}`}>
+      {selected && <button className="preview-map-selection" type="button" onClick={onViewDetails} aria-label={`View details: ${selected.title}`}>
         <span>{selected.title}</span><Icon name="chevron" size={17} />
-      </button>
+      </button>}
     </div>
   );
 }
