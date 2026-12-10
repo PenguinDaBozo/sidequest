@@ -571,6 +571,13 @@ html[data-theme="dark"] .marketplace-search input { background: transparent; }
 .marketplace-area-reset:hover { background: var(--sq-surface-soft); }
 .marketplace--map .marketplace-results-content { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: .65rem .8rem .85rem; scrollbar-width: thin; scroll-padding-block: .65rem; }
 .marketplace--map .marketplace-results-content:focus-visible { outline-offset: -3px; }
+.marketplace-credit {
+  flex: 0 0 auto;
+  padding: .45rem .8rem .6rem;
+  color: var(--sq-text-muted);
+  font-size: .75rem;
+  text-align: end;
+}
 .marketplace--map .marketplace-grid { grid-template-columns: minmax(0, 1fr); }
 .marketplace--map .marketplace-card { gap: .45rem .65rem; }
 .marketplace--map .marketplace-state { justify-items: start; gap: .3rem; border: 0; padding: .2rem 0 .6rem; text-align: left; }

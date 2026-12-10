@@ -389,6 +389,7 @@ export default function RequestsPage({ requests, query, category, sort, currentK
         })}
       </ul>}
       </div>
+      <footer className="marketplace-credit">Made by AppDev@MIT</footer>
     </section>
   </main>;
 }
