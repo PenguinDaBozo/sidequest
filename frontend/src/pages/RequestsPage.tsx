@@ -307,44 +307,6 @@ export default function RequestsPage({ requests, query, category, sort, currentK
       </div>
       </div>
       <div id="marketplace-results-content" ref={resultsScroll} className="marketplace-results-content" tabIndex={0} role="region" aria-label="Quest list">
-      <section className="helpers-available" aria-labelledby="helpers-available-title">
-        <div className="helpers-available-heading">
-          <div>
-            <h3 id="helpers-available-title">People ready to help</h3>
-            <p>{availabilityLoaded ? `${availableHelpers.length} ${availableHelpers.length === 1 ? "student" : "students"} available now` : "Checking who’s available…"}</p>
-          </div>
-          {!myAvailability.active && !availabilityOpen && <button type="button" className="helpers-availability-action" onClick={() => setAvailabilityOpen(true)}>I can help</button>}
-          {myAvailability.active && !availabilityOpen && <span className="helpers-online-badge"><span aria-hidden="true" />You’re available</span>}
-        </div>
-
-        {availabilityError && <p className="helpers-availability-error" role="alert">{availabilityError}</p>}
-
-        {availabilityOpen && <div className="helpers-availability-form">
-          <div className="helpers-form-topline"><strong>Set your availability</strong><span>Visible to MIT students · turns off after 2 hours</span></div>
-          <fieldset>
-            <legend>What can you help with?</legend>
-            <div className="helpers-category-options">{helperCategories.map(value => <button key={value} type="button" aria-pressed={availabilityCategories.includes(value)} onClick={() => setAvailabilityCategories(current => current.includes(value) ? current.filter(item => item !== value) : [...current, value])}>{value}</button>)}</div>
-          </fieldset>
-          <label className="helpers-area-select">Campus area<select value={availabilityRegion} onChange={event => setAvailabilityRegion(event.target.value)}>{helperRegions.map(area => <option key={area}>{area}</option>)}</select></label>
-          <label className="helpers-note-label">A quick note <span>Optional</span><input maxLength={140} value={availabilityNote} onChange={event => setAvailabilityNote(event.target.value)} placeholder="e.g. Heading toward Kendall, can pick something up" /></label>
-          <div className="helpers-form-footer"><span>Your exact location stays private.</span><div className="helpers-form-actions">{myAvailability.active && <button type="button" className="helpers-cancel-action" onClick={() => setAvailabilityOpen(false)}>Cancel</button>}<button type="button" className="helpers-availability-action" disabled={availabilitySaving || !availabilityCategories.length} onClick={() => void saveAvailability(true)}>{availabilitySaving ? "Saving…" : myAvailability.active ? "Save changes" : "Go available"}</button></div></div>
-        </div>}
-
-        {myAvailability.active && !availabilityOpen && <div className="helpers-active-summary">
-          <span><Icon name="location" size={16} />{myAvailability.region} · {myAvailability.categories.join(", ")}</span>
-          {myAvailability.note && <p>{myAvailability.note}</p>}
-          <div><button type="button" onClick={() => setAvailabilityOpen(true)}>Edit availability</button><button type="button" disabled={availabilitySaving} onClick={() => void saveAvailability(false)}>{availabilitySaving ? "Updating…" : "Go offline"}</button></div>
-        </div>}
-
-        {!availabilityOpen && availableHelpers.length > 0 && <ul className="helpers-available-list">
-          {availableHelpers.map(helper => <li key={helper.kerb}><button type="button" className="helpers-person" onClick={() => onViewPerson(helper.kerb)}>
-            <Avatar initials={helper.name.split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase()} imageUrl={helper.pfp} />
-            <span className="helpers-person-copy"><strong>{helper.name}</strong><span>{helper.region} · {helper.categories.slice(0, 2).join(", ")}</span>{helper.note && <span className="helpers-person-note">{helper.note}</span>}</span>
-            <Icon name="chevron" size={17} />
-          </button></li>)}
-        </ul>}
-        {!availabilityOpen && availabilityLoaded && availableHelpers.length === 0 && <p className="helpers-first-online">Be the first to let campus know you’re ready to help.</p>}
-      </section>
 
       {sortBy === "closest" && !currentLocation && <p className="marketplace-location-note">Showing newest until you <button type="button" onClick={onChooseLocation}>choose a location</button>.</p>}
       {sortBy === "recommended" && (preferencesUnavailable || !preferences.questRecommendationsEnabled) && <p className="marketplace-location-note">Showing newest quests first.</p>}
@@ -388,6 +350,44 @@ export default function RequestsPage({ requests, query, category, sort, currentK
           </li>;
         })}
       </ul>}
+      <section className="helpers-available" aria-labelledby="helpers-available-title">
+        <div className="helpers-available-heading">
+          <div>
+            <h3 id="helpers-available-title">People ready to help</h3>
+            <p>{availabilityLoaded ? `${availableHelpers.length} ${availableHelpers.length === 1 ? "student" : "students"} available now` : "Checking who’s available…"}</p>
+          </div>
+          {!myAvailability.active && !availabilityOpen && <button type="button" className="helpers-availability-action" onClick={() => setAvailabilityOpen(true)}>I can help</button>}
+          {myAvailability.active && !availabilityOpen && <span className="helpers-online-badge"><span aria-hidden="true" />You’re available</span>}
+        </div>
+
+        {availabilityError && <p className="helpers-availability-error" role="alert">{availabilityError}</p>}
+
+        {availabilityOpen && <div className="helpers-availability-form">
+          <div className="helpers-form-topline"><strong>Set your availability</strong><span>Visible to MIT students · turns off after 2 hours</span></div>
+          <fieldset>
+            <legend>What can you help with?</legend>
+            <div className="helpers-category-options">{helperCategories.map(value => <button key={value} type="button" aria-pressed={availabilityCategories.includes(value)} onClick={() => setAvailabilityCategories(current => current.includes(value) ? current.filter(item => item !== value) : [...current, value])}>{value}</button>)}</div>
+          </fieldset>
+          <label className="helpers-area-select">Campus area<select value={availabilityRegion} onChange={event => setAvailabilityRegion(event.target.value)}>{helperRegions.map(area => <option key={area}>{area}</option>)}</select></label>
+          <label className="helpers-note-label">A quick note <span>Optional</span><input maxLength={140} value={availabilityNote} onChange={event => setAvailabilityNote(event.target.value)} placeholder="e.g. Heading toward Kendall, can pick something up" /></label>
+          <div className="helpers-form-footer"><span>Your exact location stays private.</span><div className="helpers-form-actions">{myAvailability.active && <button type="button" className="helpers-cancel-action" onClick={() => setAvailabilityOpen(false)}>Cancel</button>}<button type="button" className="helpers-availability-action" disabled={availabilitySaving || !availabilityCategories.length} onClick={() => void saveAvailability(true)}>{availabilitySaving ? "Saving…" : myAvailability.active ? "Save changes" : "Go available"}</button></div></div>
+        </div>}
+
+        {myAvailability.active && !availabilityOpen && <div className="helpers-active-summary">
+          <span><Icon name="location" size={16} />{myAvailability.region} · {myAvailability.categories.join(", ")}</span>
+          {myAvailability.note && <p>{myAvailability.note}</p>}
+          <div><button type="button" onClick={() => setAvailabilityOpen(true)}>Edit availability</button><button type="button" disabled={availabilitySaving} onClick={() => void saveAvailability(false)}>{availabilitySaving ? "Updating…" : "Go offline"}</button></div>
+        </div>}
+
+        {!availabilityOpen && availableHelpers.length > 0 && <ul className="helpers-available-list">
+          {availableHelpers.map(helper => <li key={helper.kerb}><button type="button" className="helpers-person" onClick={() => onViewPerson(helper.kerb)}>
+            <Avatar initials={helper.name.split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase()} imageUrl={helper.pfp} />
+            <span className="helpers-person-copy"><strong>{helper.name}</strong><span>{helper.region} · {helper.categories.slice(0, 2).join(", ")}</span>{helper.note && <span className="helpers-person-note">{helper.note}</span>}</span>
+            <Icon name="chevron" size={17} />
+          </button></li>)}
+        </ul>}
+        {!availabilityOpen && availabilityLoaded && availableHelpers.length === 0 && <p className="helpers-first-online">Be the first to let campus know you’re ready to help.</p>}
+      </section>
       </div>
       <footer className="marketplace-credit">Made by AppDev@MIT</footer>
     </section>
