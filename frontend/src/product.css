@@ -639,3 +639,28 @@ html[data-theme="dark"] .marketplace-search input { background: transparent; }
   .marketplace--mobile-map .marketplace-results-content { max-height: 18rem; }
   .marketplace--mobile-map[data-sheet-expanded="true"] .marketplace-results-content { max-height: 28rem; }
 }
+
+.site-footer {
+  border-top: 1px solid var(--sq-border);
+  background: var(--sq-bg);
+  color: var(--sq-text);
+}
+.site-footer-inner {
+  width: min(100% - 2rem, 1448px);
+  min-height: 4rem;
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  padding-block: .65rem;
+}
+.site-footer img { width: min(100%, 16rem); height: auto; }
+html[data-theme="dark"] .site-footer img { filter: invert(1); }
+.site-footer nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
+.site-footer a:hover { text-decoration: underline; }
+.site-footer small { color: var(--sq-text-muted); }
+@media (max-width: 767px) {
+  .app-shell--mobile-nav + .site-footer { padding-bottom: var(--mobile-nav-height, 68px); }
+}
