@@ -486,6 +486,9 @@ export default function App() {
   if (checkingSession) {
     return <main className="sign-in"><div className="sign-in-brand"><Logo /></div><p className="sign-in-loading" role="status" aria-live="polite">Signing in…</p></main>;
   }
+  if (!isLoggedIn && import.meta.env.DEV && new URLSearchParams(window.location.search).get("page") === "suspended-preview") {
+    return <AccountSuspensionPage onSignOut={() => { window.location.assign("/"); }} />;
+  }
   if (accountSuspended) {
     if (page === "terms" || page === "privacy") return <LegalPage page={page} />;
     return <AccountSuspensionPage onSignOut={() => { void signOut(); }} signingOut={signingOut} />;
