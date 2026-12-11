@@ -309,7 +309,13 @@ html[data-theme="dark"] .preview-mit-lockup { filter: invert(1); }
   .preview-main { width: min(100% - 1rem, 1448px); padding-block: .5rem; }
   .preview-workspace { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: .5rem; }
   .preview-map-area .preview-map { min-height: clamp(20rem, 54svh, 29rem); }
-  .preview-map-filters .preview-filters { flex-wrap: nowrap; overflow-x: auto; padding: .15rem .1rem .4rem; }
+  .preview-map-filters .preview-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: .15rem .1rem .4rem;
+  }
+  .preview-map-filters .preview-filters::-webkit-scrollbar { display: none; }
   .preview-map-area .preview-map-tools { bottom: 4.2rem; }
 }
 
