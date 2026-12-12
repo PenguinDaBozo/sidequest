@@ -37,7 +37,9 @@ export default function ExploreTasks({
   const selectableMarkers = useRef<{ element: HTMLElement; ids: string[] }[]>([]);
   const selectedLocationMarker = useRef<L.Marker | null>(null);
   const selectAreaRef = useRef(selectArea);
+  const postAtLocationRef = useRef(onPostAtLocation);
   useEffect(() => { selectAreaRef.current = selectArea; }, [selectArea]);
+  useEffect(() => { postAtLocationRef.current = onPostAtLocation; }, [onPostAtLocation]);
 
   const visibleRequests = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -65,22 +67,41 @@ export default function ExploreTasks({
     const selectMapLocation = (event: L.LeafletMouseEvent) => {
       selectAreaRef.current(null);
       const { lat, lng } = event.latlng;
-      setSelectedMapLocation(lookupMITMapLocation(lat, lng));
+      const location = lookupMITMapLocation(lat, lng);
+      setSelectedMapLocation(location);
+      map.panTo(event.latlng, { animate: true, duration: 0.35 });
 
       selectedLocationMarker.current?.remove();
-      const pin = document.createElement("span");
-      pin.className = "map-selected-pin";
-      pin.setAttribute("aria-hidden", "true");
+      const pin = document.createElement("button");
+      pin.type = "button";
+      pin.className = "map-post-pin-bubble";
+      pin.textContent = "Post a quest here";
+      pin.setAttribute("aria-label", `Post a quest at ${location.displayLabel || location.address}`);
+      pin.addEventListener("click", clickEvent => {
+        clickEvent.preventDefault();
+        clickEvent.stopPropagation();
+        postAtLocationRef.current(location);
+      });
       selectedLocationMarker.current = L.marker(event.latlng, {
         title: "Selected quest location",
-        alt: "Selected quest location",
-        keyboard: false,
         bubblingMouseEvents: false,
         zIndexOffset: 2000,
-        icon: L.divIcon({ className: "map-selected-pin-icon", html: pin, iconSize: [30, 32], iconAnchor: [15, 31] }),
+        icon: L.divIcon({ className: "map-post-pin-icon", html: pin, iconSize: [160, 52], iconAnchor: [80, 52] }),
       }).addTo(map);
     };
+    const clearPostPinAfterDrag = () => {
+      const marker = selectedLocationMarker.current;
+      if (!marker) return;
+      const selectedPoint = map.latLngToContainerPoint(marker.getLatLng());
+      const centerPoint = map.latLngToContainerPoint(map.getCenter());
+      if (selectedPoint.distanceTo(centerPoint) > 120) {
+        marker.remove();
+        selectedLocationMarker.current = null;
+        setSelectedMapLocation(null);
+      }
+    };
     map.on("click", selectMapLocation);
+    map.on("dragend", clearPostPinAfterDrag);
     map.on("zoomend", () => setMapZoomVersion(version => version + 1));
 
     leafletMap.current = map;
@@ -89,6 +110,7 @@ export default function ExploreTasks({
       resizeObserver.disconnect();
       detachThemeTiles();
       map.off("click", selectMapLocation);
+      map.off("dragend", clearPostPinAfterDrag);
       selectedLocationMarker.current?.remove();
       selectedLocationMarker.current = null;
       map.stop();
@@ -113,7 +135,12 @@ export default function ExploreTasks({
     function registerMarker(marker: L.Marker, localRequests: Request[], label: string) {
       markers.push(marker);
       const ids = localRequests.map(request => String(request.id));
-      const select = () => selectArea(ids);
+      const select = () => {
+        selectedLocationMarker.current?.remove();
+        selectedLocationMarker.current = null;
+        setSelectedMapLocation(null);
+        selectArea(ids);
+      };
       marker.on("click", select);
       const element = marker.getElement();
       if (element) {
@@ -246,9 +273,6 @@ export default function ExploreTasks({
             <Icon name="x" size={17} />
           </button>
         </div>
-        <button type="button" className="sq-button map-selected-location-post" onClick={() => onPostAtLocation(selectedMapLocation)}>
-          Post a quest here
-        </button>
       </aside>}
 
     </section>
